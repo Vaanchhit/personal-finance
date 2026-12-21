@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+backend/finance.db
+backend/test_finance.db
+backend/.env
+backend/secrets/
+frontend/node_modules/
+frontend/.next/
+frontend/.next-*/
+.vercel/
+frontend/.env*
+!frontend/.env.example
+frontend/next-env.d.ts
+frontend/tsconfig.tsbuildinfo
+backend/*.db

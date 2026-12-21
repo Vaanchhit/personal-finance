@@ -1,0 +1,73 @@
+"""Category taxonomy and the global merchant master. Users extend it with
+their own merchants and rules; these are only starting points."""
+
+CATEGORIES: dict[str, list[str]] = {
+    "Food": ["Food delivery", "Restaurants", "Groceries", "Cafe"],
+    "Transport": ["Ride-hailing", "Auto", "Metro", "Fuel", "Parking"],
+    "Shopping": ["Online shopping", "Clothing", "Electronics"],
+    "Bills & Utilities": ["Mobile", "Internet", "Electricity", "Gas"],
+    "Subscriptions": ["Streaming", "Music", "Software", "Cloud storage"],
+    "Housing": ["Rent", "Maintenance"],
+    "Health": ["Pharmacy", "Doctor", "Fitness"],
+    "Entertainment": ["Movies", "Events"],
+    "Travel": ["Trains", "Flights", "Hotels"],
+    "Personal care": ["Salon", "Beauty"],
+    "Education": ["Courses", "Books"],
+    "Transfers": ["Own account", "Card bill", "Cash withdrawal", "People"],
+    "Investments": ["Mutual funds", "Stocks"],
+    "Income": ["Salary", "Interest", "Other income"],
+    "Other": ["Uncategorised"],
+}
+
+# Categories that represent committed (fixed) rather than discretionary spend.
+FIXED_CATEGORIES = {"Housing", "Bills & Utilities", "Subscriptions"}
+
+# (name, category, subcategory, patterns, transaction_type, accounting_treatment, is_subscription)
+MERCHANTS: list[tuple] = [
+    ("Zomato", "Food", "Food delivery", ["zomato"], "purchase", "expense", False),
+    ("Swiggy Instamart", "Food", "Groceries", ["instamart"], "purchase", "expense", False),
+    ("Swiggy", "Food", "Food delivery", ["swiggy", "bundl technologies"], "purchase", "expense", False),
+    ("Blinkit", "Food", "Groceries", ["blinkit", "grofers"], "purchase", "expense", False),
+    ("Zepto", "Food", "Groceries", ["zepto", "kiranakart"], "purchase", "expense", False),
+    ("BigBasket", "Food", "Groceries", ["bigbasket", "supermarket grocery"], "purchase", "expense", False),
+    ("Starbucks", "Food", "Cafe", ["starbucks", "tata starbucks"], "purchase", "expense", False),
+    ("Uber", "Transport", "Ride-hailing", ["uber"], "purchase", "expense", False),
+    ("Rapido", "Transport", "Ride-hailing", ["rapido", "roppen"], "purchase", "expense", False),
+    ("Ola", "Transport", "Ride-hailing", ["olacabs", "ani technologies"], "purchase", "expense", False),
+    ("Metro", "Transport", "Metro", ["bmrcl", "dmrc", "metro rail", "namma metro"], "purchase", "expense", False),
+    ("Indian Oil", "Transport", "Fuel", ["indian oil", "iocl", "hpcl", "bharat petroleum", "bpcl"], "purchase", "expense", False),
+    ("Amazon", "Shopping", "Online shopping", ["amazon"], "purchase", "expense", False),
+    ("Flipkart", "Shopping", "Online shopping", ["flipkart"], "purchase", "expense", False),
+    ("Myntra", "Shopping", "Clothing", ["myntra"], "purchase", "expense", False),
+    ("Nykaa", "Personal care", "Beauty", ["nykaa"], "purchase", "expense", False),
+    ("Netflix", "Subscriptions", "Streaming", ["netflix"], "subscription", "expense", True),
+    ("Spotify", "Subscriptions", "Music", ["spotify"], "subscription", "expense", True),
+    ("YouTube Premium", "Subscriptions", "Streaming", ["youtube", "google youtube"], "subscription", "expense", True),
+    ("JioHotstar", "Subscriptions", "Streaming", ["hotstar", "jiohotstar", "novi digital"], "subscription", "expense", True),
+    ("Google One", "Subscriptions", "Cloud storage", ["google one", "google storage"], "subscription", "expense", True),
+    ("iCloud", "Subscriptions", "Cloud storage", ["apple.com/bill", "apple services", "icloud"], "subscription", "expense", True),
+    ("ChatGPT", "Subscriptions", "Software", ["openai", "chatgpt"], "subscription", "expense", True),
+    ("Claude", "Subscriptions", "Software", ["anthropic", "claude.ai"], "subscription", "expense", True),
+    ("Notion", "Subscriptions", "Software", ["notion"], "subscription", "expense", True),
+    ("Airtel", "Bills & Utilities", "Mobile", ["airtel"], "bill", "expense", True),
+    ("Jio", "Bills & Utilities", "Mobile", ["jio", "reliance jio"], "bill", "expense", True),
+    ("ACT Fibernet", "Bills & Utilities", "Internet", ["act fibernet", "atria convergence"], "bill", "expense", True),
+    ("BESCOM", "Bills & Utilities", "Electricity", ["bescom", "tata power", "adani electricity", "msedcl"], "bill", "expense", False),
+    ("Apollo Pharmacy", "Health", "Pharmacy", ["apollo pharmacy", "apollo"], "purchase", "expense", False),
+    ("Cult.fit", "Health", "Fitness", ["cult.fit", "curefit", "cultfit"], "subscription", "expense", True),
+    ("BookMyShow", "Entertainment", "Movies", ["bookmyshow", "bigtree"], "purchase", "expense", False),
+    ("PVR INOX", "Entertainment", "Movies", ["pvr", "inox"], "purchase", "expense", False),
+    ("IRCTC", "Travel", "Trains", ["irctc"], "purchase", "expense", False),
+    ("MakeMyTrip", "Travel", "Flights", ["makemytrip", "goibibo"], "purchase", "expense", False),
+    ("Zerodha", "Investments", "Stocks", ["zerodha"], "investment", "asset_movement", False),
+    ("Groww", "Investments", "Mutual funds", ["groww", "nextbillion"], "investment", "asset_movement", False),
+    ("Mutual fund SIP", "Investments", "Mutual funds", ["iccl", "bse star", "nse clearing", "mutual fund", " sip "], "investment", "asset_movement", False),
+    ("CRED", "Transfers", "Card bill", ["cred.club", "cred club", "dreamplug", "@axisb cred"], "card_bill_payment", "liability_movement", False),
+    ("Credit card bill", "Transfers", "Card bill", ["credit card payment", "cc payment", "billdesk card", "card bill"], "card_bill_payment", "liability_movement", False),
+]
+
+# UPI handles that belong to individuals' apps (P2P) rather than merchants.
+PERSONAL_VPA_HANDLES = ("@okaxis", "@okhdfcbank", "@okicici", "@oksbi", "@ybl", "@ibl", "@axl",
+                        "@paytm", "@upi", "@apl", "@yapl", "@naviaxis", "@pthdfc", "@ptsbi", "@ptyes")
+
+SALARY_HINTS = ("salary", "sal cr", "payroll", "neft cr-")

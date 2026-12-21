@@ -1,0 +1,11 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+sqlalchemy>=2.0.30
+pydantic>=2.7
+pydantic-settings>=2.3
+python-dateutil>=2.9
+python-multipart>=0.0.9     # form posts: Twilio webhook, SendGrid inbound, contact uploads
+psycopg[binary]>=3.2
+cryptography>=42            # Fernet: Gmail refresh tokens at rest
+httpx>=0.27                 # Gmail REST, Twilio, Gemini / Anthropic
+pyjwt[crypto]>=2.8          # Supabase session JWTs (HS256 and JWKS)

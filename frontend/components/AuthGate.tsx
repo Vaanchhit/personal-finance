@@ -1,7 +1,7 @@
 "use client";
 import { ReactNode, useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import Sidebar from "./Sidebar";
+import Nav from "./Nav";
 import { authEnabled, supabase } from "@/lib/supabase";
 
 /** Every page needs a session when Supabase Auth is configured, except
@@ -29,8 +29,9 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   if (state !== "in") return <main className="login-main"><div className="empty">Loading…</div></main>;
   return (
     <div className="shell">
-      <Sidebar />
-      <main>{children}</main>
+      <a className="skip" href="#main">Skip to content</a>
+      <Nav />
+      <main id="main">{children}</main>
     </div>
   );
 }

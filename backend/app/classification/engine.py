@@ -3,13 +3,16 @@
 Stages run in priority order; the first stage that returns a result wins.
   1. user rules           (corrections the user turned into rules)
   2. system semantics     (own-account transfers, ATM, reversals, refunds, salary)
-  3. merchant mapping     (merchant master patterns)
-  4. receipt matching     (a ride receipt was reconciled to this debit)
-  5. order matching       (a shop's order email was reconciled to this debit)
-  6. people               (known person or contact → linked, but the *type* stays a question)
-  7. history pattern      (how this counterparty was classified before)
-  8. token model          (tiny vote over confirmed history; always reviewed)
-There is deliberately no LLM stage: an unclear transaction goes to review.
+  3. learned              (you answered the same way for this payee every time; see learn.py)
+  4. merchant mapping     (merchant master patterns)
+  5. receipt matching     (a ride receipt was reconciled to this debit)
+  6. order matching       (a shop's order email was reconciled to this debit)
+  7. known people         (known person or contact → linked, but the *type* stays a question)
+  8. name keywords        ('… PAV BHAJI' sells food; always confirmed once)
+  9. maybe a person       (looks like someone's name; asked)
+ 10. token model          (tiny vote over confirmed history; always reviewed)
+There is deliberately no LLM stage: an unclear transaction goes to review, where
+suggest.py ranks the likely answers.
 
 Every result carries confidence, source, evidence and a review flag. Nothing
 here overwrites raw_description, and manual classifications are never touched."""
@@ -24,7 +27,8 @@ from ..config import get_settings
 from ..models import (Account, ClassificationRule, Merchant, Order, Person, PersonIdentifier, Transaction,
                       TransactionMatch)
 from ..people.names import best_match
-from .catalogue import FIXED_CATEGORIES, PERSONAL_VPA_HANDLES, SALARY_HINTS
+from . import learn
+from .catalogue import ALL_KEYWORDS, FIXED_CATEGORIES, NAME_KEYWORDS, PERSONAL_VPA_HANDLES, SALARY_HINTS
 
 
 @dataclass
@@ -70,11 +74,12 @@ def _looks_like_person(name: str | None) -> bool:
         return False
     words = re.findall(r"[A-Za-z]+", name)
     return (2 <= len(words) <= 4 and len(words) == len(name.split())
-            and not any(w.lower() in _BUSINESS_WORDS for w in words))
+            and not any(w.lower() in _BUSINESS_WORDS or w.lower() in ALL_KEYWORDS for w in words))
 
 
 def _display_name(t: Transaction) -> str:
-    name = t.counterparty_name or t.counterparty_identifier or "an unknown recipient"
+    name = t.counterparty_name or t.counterparty_identifier or ""
+    name = name.strip(" .,-") or "an unknown recipient"      # Kotak pads single names: 'ANU .'
     return name.title() if name.isupper() else name
 
 
@@ -118,7 +123,28 @@ def stage_system(db: Session, t: Transaction) -> Result | None:
                       "Income", "Salary", "income", "income", "unknown")
     if t.direction == "credit" and ("int.pd" in hay or " int pd " in hay or "interest credited" in hay):
         return Result("system", 0.9, ["Bank interest credit"], "Income", "Interest", "income", "income", "bank")
+    if t.direction == "credit" and ("cashback" in hay or "cash back" in hay):
+        return Result("system", 0.95, ["The bank text says cashback"], "Income", "Cashback", "cashback", "income",
+                      "merchant")
     return None
+
+
+def stage_learned(db: Session, t: Transaction) -> Result | None:
+    """Your own past answers, only when they leave no doubt (learn.certain)."""
+    hit = learn.certain(db, t)
+    if not hit:
+        return None
+    # a receipt or order found for this very payment is better evidence than habit
+    if (db.scalar(select(TransactionMatch.id).where(TransactionMatch.transaction_id == t.id,
+                                                    TransactionMatch.status != "rejected"))
+            or db.scalar(select(Order.id).where(Order.transaction_id == t.id))):
+        return None
+    prior, n = hit
+    what = prior.subcategory or prior.category or prior.transaction_type.replace("_", " ")
+    return Result("learned", 0.95, [f"You answered '{what}' all {n} times for {_display_name(t)}, "
+                                    f"for similar amounts"],
+                  prior.category, prior.subcategory, prior.transaction_type, prior.accounting_treatment,
+                  prior.counterparty_type, prior.merchant_id, prior.person_id)
 
 
 def stage_merchant(db: Session, t: Transaction) -> Result | None:
@@ -205,19 +231,18 @@ def _contact_match(db: Session, t: Transaction) -> tuple[Person, float] | None:
     name = t.counterparty_name
     if not name or "@" in name or not _looks_like_person(name):
         return None
-    people = db.scalars(select(Person).where(Person.user_id == t.user_id)).all()
-    if not people:
+    # plain columns, not objects: an address book can hold thousands of people
+    cands = [tuple(r) for r in db.execute(select(Person.id, Person.name).where(Person.user_id == t.user_id))]
+    if not cands:
         return None
-    by_id = {p.id: p for p in people}
-    cands = [(p.id, p.name) for p in people] + [
-        (i.person_id, i.value) for i in db.scalars(select(PersonIdentifier).where(
-            PersonIdentifier.user_id == t.user_id, PersonIdentifier.kind.in_(("name", "alias")))).all()
-        if not ("@" in i.value)]
+    cands += [tuple(r) for r in db.execute(select(PersonIdentifier.person_id, PersonIdentifier.value).where(
+        PersonIdentifier.user_id == t.user_id, PersonIdentifier.kind.in_(("name", "alias")))) if "@" not in r[1]]
     hit = best_match(name, cands, get_settings().contact_match_threshold)
-    return (by_id[hit[0]], hit[1]) if hit and hit[0] in by_id else None
+    person = db.get(Person, hit[0]) if hit else None
+    return (person, hit[1]) if person else None
 
 
-def stage_people(db: Session, t: Transaction) -> Result | None:
+def stage_known_people(db: Session, t: Transaction) -> Result | None:
     ident = (t.counterparty_identifier or "").lower()
     name = (t.counterparty_name or "").lower()
     pid = None
@@ -237,6 +262,28 @@ def stage_people(db: Session, t: Transaction) -> Result | None:
                                        "A transfer to a person is not automatically an expense — type needs confirming"],
                       "Transfers", "People", None, None, "person", person_id=person.id,
                       review_prompt=_people_prompt(t, person.name), force_review=True)
+    return None
+
+
+def stage_keywords(db: Session, t: Transaction) -> Result | None:
+    """'SHARMA PAV BHAJI' is no known merchant, but its name says food.
+    Only a suggestion: it is confirmed with one tap, and eating out also asks
+    whether the bill was shared."""
+    if t.direction != "debit":
+        return None
+    words = {w.lower() for w in re.findall(r"[A-Za-z]+", t.counterparty_name or "")}
+    for category, sub, keys in NAME_KEYWORDS:
+        if hit := sorted(words & keys):
+            who, eating = _display_name(t), sub in ("Restaurants", "Cafe")
+            return Result("keyword", 0.75, [f"The name contains '{hit[0]}' → {category} / {sub}"],
+                          category, sub, "purchase", "expense", "merchant", force_review=True,
+                          review_prompt=f"{inr(t.amount)} at {who}. " + (
+                              "Just you, or split with others?" if eating else f"Looks like {sub.lower()}. Right?"))
+    return None
+
+
+def stage_maybe_person(db: Session, t: Transaction) -> Result | None:
+    ident = (t.counterparty_identifier or "").lower()
     if _is_personal_vpa(ident) or "p2p" in t.raw_description.lower() or _looks_like_person(t.counterparty_name):
         who = _display_name(t)
         prompt = (f"{inr(t.amount)} paid to {who}. Is this your share of dinner, a loan, or a personal transfer?"
@@ -245,25 +292,6 @@ def stage_people(db: Session, t: Transaction) -> Result | None:
         return Result("people", 0.5, [f"'{t.counterparty_identifier or who}' looks like a person, not a merchant"],
                       "Transfers", "People", "transfer", None, "person", review_prompt=prompt, force_review=True)
     return None
-
-
-def stage_pattern(db: Session, t: Transaction) -> Result | None:
-    if not t.counterparty_identifier:
-        return None
-    prior = db.scalars(select(Transaction).where(
-        Transaction.user_id == t.user_id, Transaction.id != t.id,
-        Transaction.counterparty_identifier == t.counterparty_identifier,
-        Transaction.needs_review.is_(False), Transaction.category.is_not(None))).all()
-    if len(prior) < 2:
-        return None
-    counts = Counter((p.category, p.subcategory, p.transaction_type, p.accounting_treatment) for p in prior)
-    (cat, sub, ttype, treat), n = counts.most_common(1)[0]
-    share = n / len(prior)
-    if share < 0.8:
-        return None
-    conf = 0.85 if n >= 3 else 0.7
-    return Result("pattern", conf, [f"{n} of {len(prior)} earlier payments to this recipient were {cat}"
-                                    + (f" / {sub}" if sub else "")], cat, sub, ttype, treat)
 
 
 _TOKEN = re.compile(r"[a-z]{3,}")
@@ -293,8 +321,8 @@ def stage_model(db: Session, t: Transaction) -> Result | None:
                   "expense" if t.direction == "debit" else None)
 
 
-STAGES = [stage_rules, stage_system, stage_merchant, stage_receipt, stage_order, stage_people, stage_pattern,
-          stage_model]
+STAGES = [stage_rules, stage_system, stage_learned, stage_merchant, stage_receipt, stage_order, stage_known_people,
+          stage_keywords, stage_maybe_person, stage_model]
 
 
 # --------------------------------------------------------------------------- apply

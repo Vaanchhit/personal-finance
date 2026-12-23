@@ -5,12 +5,13 @@ import re
 import uuid
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..classification.engine import apply_classification
 from ..ingestion.parsers.base import ParsedTransaction
 from ..models import Account, Transaction
+from ..sync import state
 
 INSTITUTION_NAMES = {"kotak": "Kotak Bank", "hdfc": "HDFC Bank", "icici": "ICICI Bank", "sbi": "SBI", "axis": "Axis Bank",
                      "unknown": "Unknown bank", "cash": "Cash"}
@@ -142,6 +143,42 @@ def ingest_parsed(db: Session, user_id: uuid.UUID, p: ParsedTransaction, source_
         _link_refund(db, t)
     db.flush()
     return t, True
+
+
+# Raise this when the classifier learns something new: each user's waiting
+# transactions are then re-checked once.
+ENGINE_VERSION = 2
+
+
+def recheck(db: Session, user_id, payee: str | None = None) -> int:
+    """Re-classify transactions waiting in review (or filled in from past
+    answers) with today's knowledge. Your own answers are never touched.
+    Returns how many no longer need review."""
+    q = select(Transaction).where(
+        Transaction.user_id == user_id, Transaction.source_type == "email", Transaction.status == "success",
+        Transaction.transaction_type != "reversal",
+        or_(Transaction.classification_source.is_(None), Transaction.classification_source != "manual"),
+        or_(Transaction.needs_review.is_(True), Transaction.classification_source == "learned"))
+    if payee is not None:
+        q = q.where(func.lower(Transaction.counterparty_name) == payee.lower())
+    cleared = 0
+    for t in db.scalars(q).unique().all():
+        if any("generic fallback parser" in r for r in t.classification_reason or []):
+            continue        # the bank format itself was not recognised: a person must look
+        was = t.needs_review
+        apply_classification(db, t)
+        cleared += was and not t.needs_review
+        _link_refund(db, t)
+    db.flush()
+    return cleared
+
+
+def recheck_if_upgraded(db: Session, user_id) -> int:
+    if state.get(db, user_id, "engine").get("version") == ENGINE_VERSION:
+        return 0
+    cleared = recheck(db, user_id)
+    state.put(db, user_id, "engine", {"version": ENGINE_VERSION})
+    return cleared
 
 
 def add_manual(db: Session, user_id, *, amount: float, direction: str, when: datetime, description: str,

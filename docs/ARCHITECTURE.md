@@ -94,7 +94,7 @@ flowchart LR
   (`GoogleTimeout`: the request budget or a network timeout) just ends the tick and never counts against the
   message. Ids are never dropped for fetch errors: on the retry list they back off exponentially up to a day.
   Each id gets at most one attempt per tick, and processing it from the backlog restarts its retry wait.
-- **One sync per user at a time.** Cron, Gmail push and "Sync now" can overlap, so `sync_user` takes a lease
+- **One sync per user at a time.** Cron, Gmail push and "Check now" can overlap, so `sync_user` takes a lease
   (`sync_state["gmail_lock"]`, 120 s, taken by an atomic UPDATE/INSERT, serialised with a transaction-level
   advisory lock on Postgres). A second caller returns `busy`. Session-level advisory locks are not used because
   Supabase's transaction pooler may run consecutive statements on different connections.
@@ -195,7 +195,7 @@ Used only for: (a) a bank alert no parser reads, (b) an order email from a known
 
 1. Add their email to `ALLOWED_EMAILS` (API project) and redeploy.
 2. Gmail: add them as a *test user* in Google Cloud (or publish the app; see SETUP Part 5), or have them use
-   their own inbound address (Settings → Forward email instead), which needs no Google access.
+   their own inbound address (Settings → Advanced → Forward emails), which needs no Google access.
 3. They sign in, enter their WhatsApp number in Settings and send the shown `LINK <code>` from that phone (each
    verified number maps to exactly one user); on the Twilio sandbox they first send the join code.
 Everything else — cadence, LLM cap, rules, people, merchants they add — is per user.

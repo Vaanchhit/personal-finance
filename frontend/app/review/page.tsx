@@ -1,0 +1,19 @@
+"use client";
+import { useState } from "react";
+import { PageHead } from "@/components/ui";
+import { TxnDrawer } from "@/components/Transactions";
+import ReviewQueue from "@/components/ReviewQueue";
+import { ledgerChanged, POLL_MS, useApi } from "@/lib/api";
+
+export default function Review() {
+  const [open, setOpen] = useState<string | null>(null);
+  const { data, error, reload } = useApi<any[]>("/review", { poll: POLL_MS });
+  const changed = () => { reload(); ledgerChanged(); };
+  return (
+    <>
+      <PageHead title="Review" sub="Tap what each payment was. Your answers move the likeliest button to the front next time." />
+      <ReviewQueue items={data} error={error} onReload={changed} onMore={setOpen} />
+      <TxnDrawer id={open} edit onClose={() => setOpen(null)} onChanged={changed} />
+    </>
+  );
+}

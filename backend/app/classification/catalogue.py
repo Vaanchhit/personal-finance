@@ -9,13 +9,13 @@ CATEGORIES: dict[str, list[str]] = {
     "Subscriptions": ["Streaming", "Music", "Software", "Cloud storage"],
     "Housing": ["Rent", "Maintenance"],
     "Health": ["Pharmacy", "Doctor", "Fitness"],
-    "Entertainment": ["Movies", "Events"],
+    "Entertainment": ["Movies", "Events", "Poker"],
     "Travel": ["Trains", "Flights", "Hotels"],
     "Personal care": ["Salon", "Beauty"],
     "Education": ["Courses", "Books"],
     "Transfers": ["Own account", "Card bill", "Cash withdrawal", "People"],
     "Investments": ["Mutual funds", "Stocks"],
-    "Income": ["Salary", "Interest", "Other income"],
+    "Income": ["Salary", "Interest", "Cashback", "Gifts", "Other income"],
     "Other": ["Uncategorised"],
 }
 
@@ -27,6 +27,8 @@ MERCHANTS: list[tuple] = [
     ("Zomato", "Food", "Food delivery", ["zomato"], "purchase", "expense", False),
     ("Swiggy Instamart", "Food", "Groceries", ["instamart"], "purchase", "expense", False),
     ("Swiggy", "Food", "Food delivery", ["swiggy", "bundl technologies"], "purchase", "expense", False),
+    # Ctrlx Technologies is the Rapido subsidiary that runs Ownly: bank alerts show either name
+    ("Ownly", "Food", "Food delivery", ["ownly", "ctrlx"], "purchase", "expense", False),
     ("Blinkit", "Food", "Groceries", ["blinkit", "grofers"], "purchase", "expense", False),
     ("Zepto", "Food", "Groceries", ["zepto", "kiranakart"], "purchase", "expense", False),
     ("BigBasket", "Food", "Groceries", ["bigbasket", "supermarket grocery"], "purchase", "expense", False),
@@ -71,3 +73,22 @@ PERSONAL_VPA_HANDLES = ("@okaxis", "@okhdfcbank", "@okicici", "@oksbi", "@ybl", 
                         "@paytm", "@upi", "@apl", "@yapl", "@naviaxis", "@pthdfc", "@ptsbi", "@ptyes")
 
 SALARY_HINTS = ("salary", "sal cr", "payroll", "neft cr-")
+
+# Words in a payee's name that say what the business sells, for the thousands of
+# local shops no merchant list covers. Whole words only.
+# (category, subcategory, words)
+NAME_KEYWORDS: list[tuple[str, str, set[str]]] = [
+    ("Health", "Pharmacy", {"pharmacy", "pharma", "chemist", "chemists", "medicos", "medicals", "medical"}),
+    ("Transport", "Fuel", {"petroleum", "petrol", "fuels", "filling"}),
+    ("Personal care", "Salon", {"salon", "barber", "hairdresser", "parlour"}),
+    ("Food", "Groceries", {"kirana", "provision", "provisions", "supermarket", "supermart", "dairy", "grocery",
+                           "groceries", "vegetables", "fruits"}),
+    ("Food", "Cafe", {"cafe", "coffee", "chai", "tea", "bakery", "bakers"}),
+    ("Food", "Restaurants", {"restaurant", "dhaba", "pav", "bhaji", "biryani", "dosa", "idli", "vada", "momo", "momos",
+                             "pizza", "burger", "burgers", "shawarma", "tandoor", "tandoori", "thali", "paratha",
+                             "parathas", "samosa", "chaat", "kebab", "kebabs", "kabab", "rolls", "noodles", "sweets",
+                             "mithai", "bhojanalaya", "eatery", "canteen", "tiffin", "tiffins", "snacks", "juice",
+                             "juices", "lassi", "kulfi", "icecream", "misal", "poha", "foods", "kitchen", "diner",
+                             "caterers", "udupi", "bhavan"}),
+]
+ALL_KEYWORDS = {w for _, _, words in NAME_KEYWORDS for w in words}

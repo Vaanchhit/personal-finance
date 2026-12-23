@@ -10,7 +10,7 @@ def txn(t: Transaction, detail: bool = False) -> dict:
     out = {
         "id": str(t.id), "date": iso(t.transaction_date), "amount": t.amount, "direction": t.direction,
         "counterparty": (t.merchant.name if t.merchant else t.person.name if t.person else
-                         (t.counterparty_name or t.counterparty_identifier or t.raw_description[:40])),
+                         ((t.counterparty_name or t.counterparty_identifier or "").strip(" .,-") or t.raw_description[:40])),
         "counterparty_type": t.counterparty_type, "category": t.category, "subcategory": t.subcategory,
         "transaction_type": t.transaction_type, "accounting_treatment": t.accounting_treatment,
         "payment_method": t.payment_method, "classification_source": t.classification_source,
@@ -31,7 +31,7 @@ def txn(t: Transaction, detail: bool = False) -> dict:
 
 
 def person(p: Person) -> dict:
-    return {"id": str(p.id), "name": p.name, "notes": p.notes,
+    return {"id": str(p.id), "name": p.name, "notes": p.notes, "source": p.source,
             "identifiers": [{"id": str(i.id), "kind": i.kind, "value": i.value} for i in p.identifiers]}
 
 

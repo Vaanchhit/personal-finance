@@ -186,7 +186,7 @@ Ledger reads only bank alerts, ride receipts and shop orders, with *read-only* a
 
 ### 5b. Connect
 In Ledger: **Settings → Gmail → Connect Gmail**, choose your account. Google will warn that the app is
-unverified or in testing — that's your own app, so click **Continue**. Back in Settings, press **Sync now** for
+unverified or in testing — that's your own app, so click **Continue**. Back in Settings, press **Check now** for
 the first 30 days of mail, or wait for the next tick.
 
 **Important limits of an unverified Google app (as of this writing — check Google's current docs):**
@@ -210,7 +210,7 @@ The magic link works without this. To add the Google button:
 
 ## Part 6 — Forward emails instead of connecting Gmail (optional)
 
-Every user has a private webhook address, shown in **Settings → Forward email instead**. Any
+Every user has a private webhook address, shown in **Settings → Advanced → Forward emails instead of connecting Gmail**. Any
 "email-to-webhook" service can post emails to it as JSON `{from, subject, text, html, date, message_id}`
 (Postmark's and SendGrid's inbound formats are understood too).
 
@@ -252,7 +252,7 @@ in Settings if it leaks.
    `https://<your-api-address>/webhooks/twilio/whatsapp`, method **POST**. Save.
 4. On the API project in Vercel add `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and
    `TWILIO_WHATSAPP_FROM` = `whatsapp:+14155238886`. Redeploy.
-5. In Ledger: **Settings → WhatsApp** → enter your number (e.g. `+91 98200 12345`) → **Save**. Settings shows
+5. In Ledger: **Settings → WhatsApp check-ins** → enter your number (e.g. `+91 98200 12345`) → **Save**. Settings shows
    a one-time code: from that phone, send `LINK 123456` (your code) to the bot within 30 minutes. This proves the
    number is yours; until then messages from it are ignored. Five wrong codes cancel it; save the number
    again for a new one.
@@ -277,12 +277,12 @@ log instead (slower replies, same result).
 
 ## Part 8 — AI fallback (optional)
 
-Without it everything works; emails no parser understands wait in **Settings → Emails that could not be read**.
+Without it everything works; emails no parser understands wait in **Settings → Advanced → Emails that couldn’t be read**.
 With it, those formats are read by a small model once and then learned.
 
 1. Go to <https://aistudio.google.com> → **Get API key** → create a key.
 2. On the API project add `LLM_PROVIDER` = `gemini` and `GEMINI_API_KEY`. Redeploy.
-3. Settings → **AI fallback** shows calls used today (max `LLM_DAILY_CALL_LIMIT`, default 50 per day).
+3. Settings → Advanced → **AI help** shows calls used today (max `LLM_DAILY_CALL_LIMIT`, default 50 per day).
 
 Privacy: before anything is sent, card/account numbers, phone numbers, email addresses, the name in the
 greeting ("Dear …") and the names of everyone in your **People** list (saved people and imported contacts) are
@@ -295,13 +295,13 @@ use a paid Gemini key or `LLM_PROVIDER=anthropic` with `ANTHROPIC_API_KEY`.
 
 ## Daily use
 
-- **Overview / Transactions** refresh every 30 seconds while open. The number next to *Transactions* is the
-  review queue — payments Ledger isn't sure about. Open one, answer the question, done; your answer can
+- **Home / Transactions** refresh every 30 seconds while open. The number next to *Review* is how many are
+  waiting — payments Ledger isn't sure about. Open one, answer the question, done; your answer can
   become a rule.
-- **Purchases** lists every item from your order emails, linked to the payment.
+- **Items bought** lists every item from your order emails, linked to the payment.
 - **People**: import your phone contacts (.vcf or .csv) so UPI transfers are matched to names.
 - **WhatsApp**: reply to check-ins with cash spends ("200 vegetables, 50 chai"); "none" if nothing.
-- **Settings → Gmail → Sync now** if you want something to show up immediately.
+- **Settings → Gmail → Check now** if you want something to show up immediately.
 
 ## If something goes wrong
 

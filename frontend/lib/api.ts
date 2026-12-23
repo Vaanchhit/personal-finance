@@ -68,7 +68,7 @@ export const inr = (n: number | null | undefined, exact = false) =>
   n == null ? "—" : `₹${(exact && !Number.isInteger(n) ? inrFmt2 : inrFmt).format(n)}`;
 
 export const inrShort = (n: number) =>
-  n >= 100000 ? `₹${(n / 100000).toFixed(1)}L` : n >= 1000 ? `₹${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : `₹${n}`;
+  n >= 100000 ? `₹${+(n / 100000).toFixed(1)}L` : n >= 1000 ? `₹${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : `₹${n}`;
 
 export const fmtDate = (iso: string | null | undefined, withTime = false) =>
   !iso ? "—" : new Date(iso).toLocaleString("en-IN", {
@@ -80,4 +80,19 @@ export const pct = (a: number, b: number) => (b ? ((a - b) / b) * 100 : 0);
 export const humanize = (s: string | null | undefined) =>
   !s ? "—" : s.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 
-export const thisMonth = () => new Date().toISOString().slice(0, 7);
+const pad = (n: number) => String(n).padStart(2, "0");
+/** Local dates, not UTC: before 5:30 am in India the UTC date is still yesterday. */
+export const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+export const thisMonth = () => today().slice(0, 7);
+export const shiftMonth = (month: string, by: number) => {
+  const [y, m] = month.split("-").map(Number), d = new Date(y, m - 1 + by, 1);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+};
+export const monthName = (month: string, year = true) => {
+  const [y, m] = month.split("-").map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString("en-IN", { month: "long", ...(year ? { year: "numeric" } : {}) });
+};
+
+/** Told to the menu when a payment changes, so its count is never behind the page. */
+export const LEDGER_CHANGED = "ledger:changed";
+export const ledgerChanged = () => window.dispatchEvent(new Event(LEDGER_CHANGED));

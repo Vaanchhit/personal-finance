@@ -7,26 +7,36 @@ matches a token with that initial, and near-spellings ('Mehta'/'Mehata')
 score by character similarity."""
 import re
 from difflib import SequenceMatcher
+from functools import lru_cache
 
 HONORIFICS = {"mr", "mrs", "ms", "miss", "dr", "shri", "smt", "sri", "kumari", "prof", "mx"}
 NOISE = {"college", "school", "office", "work", "home", "mobile", "new", "old", "gym", "landlord", "maid"}
 
 
 def tokens(name: str) -> list[str]:
+    return list(_tokens(name))
+
+
+@lru_cache(maxsize=20_000)      # the same contacts are compared with every payee
+def _tokens(name: str) -> tuple[str, ...]:
     name = re.sub(r"\(.*?\)", " ", name.lower())
-    return [t for t in re.findall(r"[a-z]+", name) if t not in HONORIFICS and t not in NOISE]
+    return tuple(t for t in re.findall(r"[a-z]+", name) if t not in HONORIFICS and t not in NOISE)
 
 
 def normalise(name: str) -> str:
     return " ".join(tokens(name))
 
 
+@lru_cache(maxsize=100_000)
 def _token_score(a: str, b: str) -> float:
     if a == b:
         return 1.0
     if len(a) == 1 or len(b) == 1:
         return 0.85 if a[0] == b[0] else 0.0
-    r = SequenceMatcher(None, a, b).ratio()
+    m = SequenceMatcher(None, a, b)
+    if m.real_quick_ratio() < 0.75 or m.quick_ratio() < 0.75:      # cheap upper bounds on ratio()
+        return 0.0
+    r = m.ratio()
     return r if r >= 0.75 else 0.0
 
 

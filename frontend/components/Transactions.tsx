@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { api, fmtDate, humanize, inr, useApi } from "@/lib/api";
-import { Confidence, Drawer } from "./ui";
+import { Loading, More, Sheet } from "./ui";
 
 export type Txn = {
   id: string; date: string; amount: number; direction: "debit" | "credit"; counterparty: string;
@@ -10,41 +10,38 @@ export type Txn = {
   confidence: number; needs_review: boolean; review_prompt: string | null; status: string; account: string | null;
 };
 
-export function TxnTable({ items, onOpen, compact = false }: { items: Txn[]; onOpen: (id: string) => void; compact?: boolean }) {
-  if (!items.length) return <div className="empty">No transactions.</div>;
-  return (
-    <table>
-      <thead><tr>
-        <th>Date</th><th>Merchant / person</th><th className="num">Amount</th>
-        {!compact && <th>Direction</th>}<th>Category</th>{!compact && <th>Subcategory</th>}
-        {!compact && <th>Method</th>}<th>Classification</th><th className="num">Confidence</th>
-      </tr></thead>
-      <tbody>
-        {items.map((t) => (
-          <tr key={t.id} className="clickable" onClick={() => onOpen(t.id)}>
-            <td className="muted" style={{ whiteSpace: "nowrap" }}>{fmtDate(t.date)}</td>
-            <td style={{ maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {t.counterparty}
-              {t.status !== "success" && <> <span className="badge bad">{t.status}</span></>}
-            </td>
-            <td className={`num ${t.direction === "credit" ? "credit" : ""}`}>
-              {t.direction === "credit" ? "+" : ""}{inr(t.amount, true)}</td>
-            {!compact && <td className="muted">{humanize(t.direction)}</td>}
-            <td>{t.category ?? <span className="muted">—</span>}</td>
-            {!compact && <td className="muted">{t.subcategory ?? "—"}</td>}
-            {!compact && <td className="muted">{t.payment_method?.toUpperCase() ?? "—"}</td>}
-            <td>{t.needs_review ? <span className="badge warn">Needs review</span> :
-              t.classification_source === "manual" ? <span className="badge">Manual</span> :
-              <span className="badge">{humanize(t.classification_source ?? "auto")}</span>}
-              {!["expense", "expense_reduction", "income", "unclassified"].includes(t.accounting_treatment) &&
-                <> <span className="badge info" title="Not counted as expenditure">{humanize(t.accounting_treatment)}</span></>}
-            </td>
-            <td className="num"><Confidence value={t.confidence} source={t.classification_source} /></td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
+const COUNTED = ["expense", "expense_reduction", "income", "unclassified"];
+
+const dayName = (iso: string) => {
+  const d = new Date(iso), now = new Date();
+  const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+    - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86400000);
+  if (days === 0) return "Today";
+  if (days === 1) return "Yesterday";
+  return d.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "long",
+    ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
+};
+
+/** Payments grouped by day. The same list on a phone and a wide screen;
+ *  everything else about a payment is one tap away in the panel. */
+export function TxnList({ items, onOpen }: { items: Txn[]; onOpen: (id: string) => void }) {
+  if (!items.length) return <div className="empty">No payments here.</div>;
+  const days: [string, Txn[]][] = [];
+  for (const t of items) {
+    const name = dayName(t.date);
+    if (days.at(-1)?.[0] === name) days.at(-1)![1].push(t); else days.push([name, [t]]);
+  }
+  return <>{days.map(([name, rows]) => (
+    <section key={name}><h3 className="day">{name}</h3>
+      <ul className="list">{rows.map((t) => (
+        <li key={t.id}><button className="item" onClick={() => onOpen(t.id)}>
+          <span className="what"><span className="name clip">{t.counterparty}</span>
+            <span className={`meta clip ${t.needs_review ? "ask" : ""}`}>{t.needs_review ? "Needs an answer" : t.subcategory ?? t.category ?? humanize(t.transaction_type)}</span></span>
+          <span className="end"><span className={`amt ${t.direction === "credit" ? "credit" : ""}`}>{t.direction === "credit" ? "+" : ""}{inr(t.amount, true)}</span>
+            {t.status !== "success" ? <span className="meta">{humanize(t.status)}</span> :
+              !COUNTED.includes(t.accounting_treatment) && <span className="meta">Not spending</span>}</span>
+        </button></li>))}</ul>
+    </section>))}</>;
 }
 
 const DEBIT_TYPES = [
@@ -55,105 +52,94 @@ const DEBIT_TYPES = [
   ["fee", "Fee / charge"],
 ];
 const CREDIT_TYPES = [
-  ["reimbursement", "Reimbursement of a shared expense"], ["refund", "Refund"], ["income", "Income"],
+  ["reimbursement", "Reimbursement of a shared expense"], ["refund", "Refund"], ["cashback", "Cashback"],
+  ["winnings", "Poker winnings"], ["income", "Income"],
   ["gift", "Gift received"], ["loan", "Loan I received"], ["loan_repayment", "Loan repaid to me"],
   ["own_transfer", "From my own account"], ["investment", "Investment redemption"], ["transfer", "Personal transfer"],
 ];
 
-export function TxnDrawer({ id, onClose, onChanged }: { id: string | null; onClose: () => void; onChanged: () => void }) {
-  const { data: t, reload } = useApi<any>(id ? `/transactions/${id}` : null);
-  const { data: settings } = useApi<any>("/settings");
-  const { data: people } = useApi<any[]>("/people");
+export function TxnDrawer({ id, edit = false, onClose, onChanged }: { id: string | null; edit?: boolean; onClose: () => void; onChanged: () => void }) {
+  const { data, error, reload } = useApi<any>(id ? `/transactions/${id}` : null);
+  const { data: settings } = useApi<any>(id ? "/settings" : null);
+  const { data: people } = useApi<any[]>(id ? "/people" : null);
   const [editing, setEditing] = useState(false);
-  useEffect(() => { setEditing(false); }, [id]);
-  if (!id) return null;
+  useEffect(() => { setEditing(edit); }, [id, edit]);
+  const t = data?.id === id ? data : null;      // never show the previous payment while the next one loads
+  const refresh = () => { reload(); onChanged(); };
   return (
-    <Drawer open={!!id} onClose={onClose}>
-      {!t ? <div className="empty">Loading…</div> : (
-        <div className="stack" style={{ gap: 18 }}>
+    <Sheet open={!!id} onClose={onClose} label={t ? `Payment: ${t.counterparty}` : "Payment"}>
+      {!t ? <div className="stack"><div className="row" style={{ justifyContent: "flex-end" }}><button className="btn small" onClick={onClose}>Close</button></div>
+        <Loading error={error} /></div> : (
+        <div className="stack" style={{ gap: 20 }}>
           <div>
-            <div className="row" style={{ justifyContent: "space-between" }}>
-              <h1 style={{ fontSize: 20 }}>{t.counterparty}</h1>
+            <div className="row between" style={{ flexWrap: "nowrap", alignItems: "flex-start" }}>
+              <h1>{t.counterparty}</h1>
               <button className="btn small" onClick={onClose}>Close</button>
             </div>
-            <div style={{ fontSize: 26, fontWeight: 650, marginTop: 6 }} className={t.direction === "credit" ? "credit" : ""}>
-              {t.direction === "credit" ? "+" : "−"}{inr(t.amount, true)}
-            </div>
-            <div className="sub">{fmtDate(t.date, true)} · {t.account} · {t.payment_method?.toUpperCase()}</div>
+            <div className={`big-amt ${t.direction === "credit" ? "credit" : ""}`}>{t.direction === "credit" ? "+" : ""}{inr(t.amount, true)}</div>
+            <div className="sub">{[fmtDate(t.date, true), t.account, t.payment_method?.toUpperCase()].filter(Boolean).join(", ")}</div>
           </div>
-          {t.needs_review && t.review_prompt && <div className="prompt">{t.review_prompt}</div>}
 
-          <dl className="kv">
-            <dt>Category</dt><dd>{t.category ?? "—"}{t.subcategory ? ` / ${t.subcategory}` : ""}</dd>
-            <dt>Type</dt><dd>{humanize(t.transaction_type)}</dd>
-            <dt>Accounting</dt><dd>{humanize(t.accounting_treatment)}</dd>
-            <dt>Counterparty</dt><dd>{humanize(t.counterparty_type)}{t.counterparty_identifier ? <> · <span className="mono">{t.counterparty_identifier}</span></> : null}</dd>
-            <dt>Status</dt><dd>{humanize(t.status)}</dd>
-            <dt>Bank reference</dt><dd className="mono">{t.bank_reference ?? "—"}</dd>
-            <dt>Confidence</dt><dd><Confidence value={t.confidence} /> via {humanize(t.classification_source)}</dd>
-            {t.net_cost != null && t.net_cost !== t.amount && <><dt>Net personal cost</dt><dd><b>{inr(t.net_cost, true)}</b> after reimbursements</dd></>}
-          </dl>
+          {editing ? <CorrectionForm key={t.id} t={t} categories={settings?.categories ?? {}} people={people ?? []}
+            onDone={() => { setEditing(false); refresh(); if (edit) onClose(); }} onCancel={() => edit ? onClose() : setEditing(false)} /> :
+            t.needs_review && t.review_prompt ? <div className="prompt row between">{t.review_prompt}
+              <button className="btn primary small" onClick={() => setEditing(true)}>Answer</button></div> :
+            <div className="row between">
+              <div><b>{[t.category, t.subcategory].filter(Boolean).join(", ") || humanize(t.transaction_type)}</b>
+                <div className="muted">{COUNTED.includes(t.accounting_treatment) ? humanize(t.transaction_type) : `${humanize(t.transaction_type)}, not counted as spending`}</div></div>
+              <button className="btn small" onClick={() => setEditing(true)}>Change</button></div>}
 
-          <div>
-            <h3>Why it was classified this way</h3>
-            <ul className="evidence" style={{ paddingLeft: 18, margin: 0 }}>
-              {(t.classification_reason ?? []).map((r: string, i: number) => <li key={i}>{r}</li>)}
-            </ul>
-          </div>
+          {t.net_cost != null && t.net_cost !== t.amount && <div>Your share was <b>{inr(t.net_cost, true)}</b> after others paid you back.</div>}
+
+          {t.reimbursements?.length > 0 && <div><h3>Who owes you</h3>
+            <ul className="lines">{t.reimbursements.map((r: any) => (
+              <li key={r.id}><span>{r.person ?? "Someone"}</span>
+                <span>{r.status === "settled" ? <span className="badge good">Paid back</span> : <>{inr(r.amount_expected - r.amount_received)} to come</>}</span></li>))}</ul></div>}
 
           {t.receipt && <div>
-            <h3>Linked receipt</h3>
-            <dl className="kv">
-              <dt>Provider</dt><dd>{humanize(t.receipt.provider)}</dd>
-              <dt>Actual fare</dt><dd>{inr(t.receipt.fare, true)}</dd>
-              <dt>Bank outflow</dt><dd>{inr(t.amount, true)} (recorded in the ledger)</dd>
-              <dt>Time apart</dt><dd>{t.receipt.minutes_apart} min</dd>
-            </dl>
+            <h3>{humanize(t.receipt.provider)} receipt</h3>
+            <div>Fare on the receipt: {inr(t.receipt.fare, true)}</div>
           </div>}
 
           {t.order && <OrderSection order={t.order} onUnlink={async () => {
             await api(`/orders/${t.order.id}/transaction`, { method: "PUT", body: JSON.stringify({ transaction_id: null }) });
-            reload(); onChanged();
+            refresh();
           }} />}
 
           {!t.order && t.order_candidates?.length > 0 && <div>
             <h3>Is this one of these orders?</h3>
-            {t.order_candidates.map((o: any) => (
-              <div key={o.id} className="row" style={{ justifyContent: "space-between", padding: "4px 0" }}>
-                <span>{o.merchant} · {inr(o.total, true)} · {fmtDate(o.order_time, true)} <span className="muted mono">{o.order_ref}</span></span>
+            <ul className="lines">{t.order_candidates.map((o: any) => (
+              <li key={o.id}><span>{o.merchant}, {inr(o.total, true)}, {fmtDate(o.order_time)}</span>
                 <button className="btn small" onClick={async () => {
                   await api(`/orders/${o.id}/transaction`, { method: "PUT", body: JSON.stringify({ transaction_id: t.id }) });
-                  reload(); onChanged();
-                }}>Yes, link it</button>
-              </div>))}
+                  refresh();
+                }}>Yes, link it</button></li>))}</ul>
           </div>}
 
-          {t.reimbursements?.length > 0 && <div>
-            <h3>Reimbursements</h3>
-            {t.reimbursements.map((r: any) => (
-              <div key={r.id} className="row" style={{ justifyContent: "space-between" }}>
-                <span>{r.person ?? "Someone"} owes {inr(r.amount_expected)}</span>
-                <span className={`badge ${r.status === "settled" ? "good" : "warn"}`}>{humanize(r.status)} · {inr(r.amount_received)} received</span>
-              </div>))}
-          </div>}
-
-          {t.related && <div><h3>Related transaction</h3>
-            <div className="muted">{humanize(t.related.transaction_type)} · {t.related.counterparty} · {inr(t.related.amount)} on {fmtDate(t.related.date)}</div></div>}
+          {t.related && <div><h3>Linked payment</h3>
+            <div>{t.related.counterparty}, {inr(t.related.amount)} on {fmtDate(t.related.date)}</div></div>}
 
           <div>
-            <h3>Original bank text</h3>
-            <div className="raw">{t.raw_description}</div>
-            {t.source && <div className="sub" style={{ marginTop: 6 }}>Source: {t.source.provider} message from {t.source.sender} ·
-              “{t.source.subject}” · parser <span className="mono">{t.source.parser}</span></div>}
+            <More title="Why it was sorted this way">
+              <ul className="evidence">{(t.classification_reason ?? []).map((r: string, i: number) => <li key={i}>{r}</li>)}</ul>
+              <p className="sub">{t.classification_source === "manual" ? "You set this yourself." : `${Math.round(t.confidence * 100)}% sure.`}</p>
+            </More>
+            <More title="Bank details">
+              <div className="stack">
+                <dl className="kv">
+                  <dt>Status</dt><dd>{humanize(t.status)}</dd>
+                  <dt>Paid to or from</dt><dd>{humanize(t.counterparty_type)}{t.counterparty_identifier && <>, <span className="mono">{t.counterparty_identifier}</span></>}</dd>
+                  <dt>Bank reference</dt><dd className="mono">{t.bank_reference ?? "—"}</dd>
+                  <dt>Counted as</dt><dd>{humanize(t.accounting_treatment)}</dd>
+                  {t.source && <><dt>From</dt><dd>{t.source.sender}, “{t.source.subject}”</dd></>}
+                </dl>
+                <div className="raw">{t.raw_description}</div>
+              </div>
+            </More>
           </div>
-
-          {!editing ? <div className="row">
-            <button className="btn primary" onClick={() => setEditing(true)}>{t.needs_review ? "Resolve" : "Correct classification"}</button>
-          </div> : <CorrectionForm t={t} categories={settings?.categories ?? {}} people={people ?? []}
-            onDone={() => { setEditing(false); reload(); onChanged(); }} onCancel={() => setEditing(false)} />}
         </div>
       )}
-    </Drawer>
+    </Sheet>
   );
 }
 
@@ -168,7 +154,7 @@ function CorrectionForm({ t, categories, people, onDone, onCancel }:
   const [shareName, setShareName] = useState("");
   const [shareAmt, setShareAmt] = useState("");
   const [expenseId, setExpenseId] = useState("");
-  const [rule, setRule] = useState(true);
+  const [rule, setRule] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const personal = ["transfer", "gift", "loan", "loan_repayment", "reimbursement", "shared_expense"].includes(type) || t.counterparty_type === "person";
@@ -194,7 +180,7 @@ function CorrectionForm({ t, categories, people, onDone, onCancel }:
   }
 
   return (
-    <div className="card stack" style={{ background: "var(--surface-2)" }}>
+    <div className="stack">
       <label className="field">What is this?
         <select className="input" value={type} onChange={(e) => setType(e.target.value)}>
           {types.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -230,12 +216,12 @@ function CorrectionForm({ t, categories, people, onDone, onCancel }:
           <option value="">—</option>
           {(expenses?.items ?? []).map((x: any) => <option key={x.id} value={x.id}>{fmtDate(x.date)} · {x.counterparty} · {inr(x.amount)}</option>)}
         </select></label>}
-      {!personal && <label className="row" style={{ fontSize: 13 }}>
+      {!personal && <label className="row" style={{ flexWrap: "nowrap", minHeight: 40 }}>
         <input type="checkbox" checked={rule} onChange={(e) => setRule(e.target.checked)} />
-        Remember this for future payments to {t.counterparty_identifier || t.counterparty_name || "this counterparty"}</label>}
-      {personal && <div className="muted" style={{ fontSize: 12.5 }}>Transfers to people are asked each time — the same person can mean a loan one day and a shared bill the next.</div>}
-      {err && <div className="error">{err}</div>}
-      <div className="row"><button className="btn primary" disabled={saving} onClick={save}>Save</button>
+        <span>Always do this for {t.counterparty || "this shop"}, without asking</span></label>}
+      {personal && <div className="sub">Transfers to people are asked until you have given the same answer five times. Loans and shared bills are always asked.</div>}
+      {err && <div className="error" role="alert">{err}</div>}
+      <div className="row"><button className="btn primary" disabled={saving} onClick={save}>{saving ? "Saving…" : "Save"}</button>
         <button className="btn" onClick={onCancel}>Cancel</button></div>
     </div>
   );
@@ -246,20 +232,15 @@ function OrderSection({ order, onUnlink }: { order: any; onUnlink: () => void })
   const extras = { ...order.fees, ...Object.fromEntries(Object.entries(order.discounts ?? {}).map(([k, v]: any) => [k, -v])) };
   return (
     <div>
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <h3 style={{ margin: 0 }}>{order.merchant} order <span className="muted mono" style={{ fontWeight: 400 }}>{order.order_ref}</span></h3>
-        <span className={`badge ${order.match_status === "matched" ? "good" : "warn"}`}>{humanize(order.match_status)}</span>
-      </div>
-      {order.items?.length > 0 ? <ul className="items" style={{ marginTop: 6 }}>
+      <h3>What you bought from {order.merchant}</h3>
+      {order.items?.length > 0 ? <ul className="lines">
         {order.items.map((i: any) => <li key={i.id}>
-          <span>{i.quantity !== 1 && <span className="muted">{i.quantity} × </span>}{i.name}
-            {i.category && <span className="badge" style={{ marginLeft: 6 }}>{i.subcategory ?? i.category}</span>}</span>
-          <span>{inr(i.total_price, true)}</span></li>)}
+          <span>{i.quantity !== 1 && <span className="muted">{i.quantity} × </span>}{i.name}</span>
+          <span className="amt">{inr(i.total_price, true)}</span></li>)}
         {Object.entries(extras).map(([k, v]: any) => <li key={k} className="muted"><span>{humanize(k)}</span><span>{inr(v, true)}</span></li>)}
         <li><b>Order total</b><b>{inr(order.total, true)}</b></li>
-      </ul> : <div className="muted">Total {inr(order.total, true)} · no item lines in the email</div>}
-      {order.match_reason?.length > 0 && <div className="sub" style={{ marginTop: 6 }}>{order.match_reason.join(" · ")}</div>}
-      <div className="row" style={{ marginTop: 8 }}><button className="btn small" onClick={onUnlink}>Not this payment</button></div>
+      </ul> : <div className="muted">{inr(order.total, true)} in total. The email didn’t list the items.</div>}
+      <button className="link" onClick={onUnlink}>This order isn’t for this payment</button>
     </div>
   );
 }

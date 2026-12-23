@@ -1,104 +1,118 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { Card, ChartTip, Loading, PageHead, Stat } from "@/components/ui";
-import { inr, inrShort, pct, POLL_MS, thisMonth, useApi } from "@/lib/api";
+import { useEffect, useState } from "react";
+import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { AXIS, Card, ChartTip, Facts, HBars, Loading } from "@/components/ui";
+import { TxnDrawer, TxnList } from "@/components/Transactions";
+import { inr, inrShort, ledgerChanged, monthName, POLL_MS, shiftMonth, thisMonth, useApi } from "@/lib/api";
 
-const AXIS = { fontSize: 11, fill: "#8b8a86" };
+export default function Home() {
+  const [month, setMonth] = useState(thisMonth());
+  const [open, setOpen] = useState<string | null>(null);
+  const { data, error, reload } = useApi<any>(`/overview?month=${month}`, { poll: POLL_MS });
+  const recent = useApi<any>(`/transactions?limit=5&month=${month}`, { poll: POLL_MS });
+  const name = monthName(month, false);
 
-function Delta({ cur, prev, invert = false }: { cur: number; prev: number; invert?: boolean }) {
-  if (!prev) return <>—</>;
-  const p = pct(cur, prev);
-  return <>{p >= 0 ? "▲" : "▼"} {Math.abs(p).toFixed(0)}% vs last month{invert ? "" : ""}</>;
+  const stepper = <div className="month">
+    <button aria-label="Previous month" onClick={() => setMonth(shiftMonth(month, -1))}>‹</button>
+    <b aria-live="polite">{monthName(month)}</b>
+    <button aria-label="Next month" disabled={month >= thisMonth()} onClick={() => setMonth(shiftMonth(month, 1))}>›</button>
+  </div>;
+  if (!data || data.month !== month) return <div className="page"><header className="between row"><h1>Home</h1>{stepper}</header><Loading error={error} /></div>;
+
+  const t = data.totals, back = t.refunds + t.reimbursements;
+  const empty = !t.gross_expenditure && !t.income;       // nothing to show yet: setting up comes first
+  const rank: Record<string, number> = { warning: 0, notice: 1, info: 2 };
+  const notes = [...data.insights].sort((a: any, b: any) => rank[a.severity] - rank[b.severity]).slice(0, 3);
+  return (
+    <div className="page">
+      <header className="between row"><h1>Home</h1>{stepper}</header>
+      {empty && <Setup />}
+
+      {data.review_count > 0 && <div className="callout">
+        <span><b>{data.review_count} payment{data.review_count > 1 ? "s need" : " needs"} a quick answer.</b> One tap each, so your totals are right.</span>
+        <Link href="/review" className="btn primary">Review</Link></div>}
+
+      <Card className="hero">
+        <div className="muted">Spent in {name}</div>
+        <div className="hero-value">{inr(t.net_expenditure)}</div>
+        <Compare spent={t.net_expenditure} pace={data.pace} previous={data.previous_label} />
+        <Pace pace={data.pace} name={name} previous={data.previous_label} />
+        <Facts items={[
+          { label: "Money in", value: inr(t.income) },
+          { label: t.savings < 0 ? "Spent beyond income" : "Left over", value: inr(Math.abs(t.savings)) },
+          { label: "Regular payments", value: inr(data.recurring.monthly), note: "a month" },
+          ...(back > 0 ? [{ label: "Came back to you", value: inr(back), note: "already taken off" }] : []),
+        ]} />
+      </Card>
+      {!empty && <Setup />}
+
+      <div className="cols">
+        <Card title="Where it went" extra={<Link className="link" href="/analytics">All insights</Link>}>
+          <HBars rows={data.categories.slice(0, 6)} value={(c) => c.net} label={(c) => c.name}
+            href={(c) => `/transactions?category=${encodeURIComponent(c.name)}&month=${month}`} />
+        </Card>
+        <Card title="Worth knowing">
+          {notes.length === 0 ? <div className="muted">Nothing unusual this month.</div> :
+            <ul className="notes">{notes.map((i: any) => <li key={i.id}>{i.message}</li>)}</ul>}
+        </Card>
+      </div>
+
+      <Card title="Latest" flush extra={<Link className="link" href={`/transactions?month=${month}`}>All transactions</Link>}>
+        {recent.data ? <TxnList items={recent.data.items} onOpen={setOpen} /> : <Loading error={recent.error} />}
+      </Card>
+      <p className="sub">Transfers, investments and card bill payments aren’t counted as spending.</p>
+      <TxnDrawer id={open} onClose={() => setOpen(null)} onChanged={() => { reload(); recent.reload(); ledgerChanged(); }} />
+    </div>
+  );
 }
 
-export default function Overview() {
-  const [month, setMonth] = useState(thisMonth());
-  const { data, error } = useApi<any>(`/overview?month=${month}`, { poll: POLL_MS });
-  if (!data) return <><PageHead title="Overview" /><Loading error={error} /></>;
-  const t = data.totals, p = data.previous_totals;
-  const cats = data.categories.slice(0, 8);
-  const rank: Record<string, number> = { warning: 0, notice: 1, info: 2 };
-  const insights = [...data.insights].sort((a: any, b: any) => rank[a.severity] - rank[b.severity]).slice(0, 6);
-  const maxCat = Math.max(...cats.map((c: any) => c.net), 1);
-  const fixedVar = data.monthly.map((m: any) => ({ label: m.label.slice(0, 3), Fixed: m.fixed, Variable: m.variable }));
-  const incExp = data.monthly.map((m: any) => ({ label: m.label.slice(0, 3), Income: m.income, Expenditure: m.net_expenditure }));
+/** A month in progress is compared at the same day of last month, never with the whole of it. */
+function Compare({ spent, pace, previous }: { spent: number; pace: any; previous: string }) {
+  const was = pace.previous_same_point;
+  if (!was) return <p className="hero-note">Nothing in {previous} to compare with yet.</p>;
+  const diff = spent - was, when = pace.complete ? `in ${previous}` : `by ${pace.through_day} ${previous}`;
+  return <p className="hero-note">{Math.abs(diff) < Math.max(100, was * 0.02) ? `About the same as ${when}.` :
+    `${inr(Math.abs(diff))} ${diff > 0 ? "more" : "less"} than ${when}.`}</p>;
+}
+
+function Pace({ pace, name, previous }: { pace: any; name: string; previous: string }) {
+  if (pace.days.length < 2) return null;
   return (
-    <>
-      <PageHead title="Overview" sub={`${data.label} · figures exclude transfers, investments and card-bill payments`}>
-        <input type="month" className="input" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} />
-      </PageHead>
+    <figure style={{ margin: "16px 0 0" }} aria-label={`Running total of spending through ${name}, beside ${previous}`}>
+      <div className="legend"><span><i className="line" style={{ background: "var(--series-1)" }} />{name}</span>
+        <span><i className="line" style={{ background: "var(--context)" }} />{previous}</span></div>
+      <ResponsiveContainer width="100%" height={190}>
+        <LineChart data={pace.days} margin={{ top: 12, right: 8, left: 0, bottom: 0 }}>
+          <XAxis dataKey="day" tick={AXIS} tickLine={false} axisLine={{ stroke: "#e4e6ea" }} ticks={[1, 10, 20, pace.days.length]} />
+          <YAxis tick={AXIS} tickLine={false} axisLine={false} tickFormatter={inrShort} width={48} tickCount={4} />
+          <Tooltip content={<ChartTip fmt={inr} labelFmt={(d: any) => `By day ${d}`} />} />
+          <Line dataKey="previous" name={previous} stroke="var(--context)" strokeWidth={2} strokeDasharray="4 4" dot={false} isAnimationActive={false} />
+          <Line dataKey="current" name={name} stroke="var(--series-1)" strokeWidth={2.5} dot={false} activeDot={{ r: 5 }} isAnimationActive={false} />
+        </LineChart>
+      </ResponsiveContainer>
+    </figure>
+  );
+}
 
-      {data.review_count > 0 && <Link href="/transactions?tab=review" className="card row" style={{ marginBottom: 16, padding: "10px 16px", background: "var(--warn-bg)", borderColor: "#f1dfb0" }}>
-        <b>{data.review_count} transaction{data.review_count > 1 ? "s" : ""} need your review</b>
-        <span className="muted">— the system won't guess when it isn't sure →</span></Link>}
-
-      <div className="grid g5" style={{ marginBottom: 16 }}>
-        <Stat label="Total expenditure" value={inr(t.gross_expenditure)} delta={<Delta cur={t.gross_expenditure} prev={p.gross_expenditure} />} />
-        <Stat label="Net expenditure" value={inr(t.net_expenditure)} delta={`after ${inr(t.refunds + t.reimbursements)} refunds & reimbursements`} />
-        <Stat label="Income received" value={inr(t.income)} delta={<Delta cur={t.income} prev={p.income} />} />
-        <Stat label="Savings" value={inr(t.savings)} delta={t.income ? `${((t.savings / t.income) * 100).toFixed(0)}% of income` : "—"} />
-        <Stat label="Recurring commitments" value={inr(data.recurring.monthly)} delta={`${data.recurring.count} active · ${inr(data.recurring.annual)}/yr`} />
-      </div>
-
-      <div className="grid g3" style={{ marginBottom: 16 }}>
-        <Card title="Daily expenditure" extra={<span className="muted">{data.label}</span>} className="span2">
-          <ResponsiveContainer width="100%" height={220}>
-            <BarChart data={data.daily} margin={{ top: 4, right: 4, left: -8, bottom: 0 }}>
-              <CartesianGrid vertical={false} stroke="#efeeea" />
-              <XAxis dataKey="day" tick={AXIS} tickLine={false} axisLine={{ stroke: "#e6e5e1" }} interval={1} />
-              <YAxis tick={AXIS} tickLine={false} axisLine={false} tickFormatter={inrShort} width={50} />
-              <Tooltip cursor={{ fill: "#f3f2ef" }} content={<ChartTip fmt={inr} labelFmt={(_: any, pl: any) => pl?.[0]?.payload?.date} />} />
-              <Bar dataKey="amount" name="Net spend" fill="var(--series-1)" radius={[4, 4, 0, 0]} maxBarSize={18} />
-            </BarChart>
-          </ResponsiveContainer>
-        </Card>
-        <Card title="Intelligence feed">
-          {insights.length === 0 ? <div className="muted">Nothing notable yet this month.</div> :
-            insights.map((i: any) => (
-              <div key={i.id} className="insight" title={JSON.stringify(i.evidence)}>
-                <span className={`dot ${i.severity}`} /><span>{i.message}</span>
-              </div>))}
-        </Card>
-      </div>
-
-      <div className="grid g3">
-        <Card title="Spending by category" extra={<Link className="muted" href="/analytics">Analytics →</Link>}>
-          <div className="stack" style={{ gap: 9 }}>
-            {cats.map((c: any) => (
-              <div key={c.name}>
-                <div className="row" style={{ justifyContent: "space-between", fontSize: 13 }}>
-                  <span>{c.name}</span><span style={{ fontVariantNumeric: "tabular-nums" }}>{inr(c.net)}</span></div>
-                <div className="bar-track"><div className="bar-fill" style={{ width: `${(c.net / maxCat) * 100}%` }} /></div>
-              </div>))}
-          </div>
-        </Card>
-        <Card title="Fixed vs variable" extra={<div className="legend"><span><i style={{ background: "var(--series-1)" }} />Fixed</span><span><i style={{ background: "var(--series-2)" }} />Variable</span></div>}>
-          <ResponsiveContainer width="100%" height={220}>
-            <BarChart data={fixedVar} margin={{ top: 4, right: 4, left: -8, bottom: 0 }}>
-              <CartesianGrid vertical={false} stroke="#efeeea" />
-              <XAxis dataKey="label" tick={AXIS} tickLine={false} axisLine={{ stroke: "#e6e5e1" }} />
-              <YAxis tick={AXIS} tickLine={false} axisLine={false} tickFormatter={inrShort} width={50} />
-              <Tooltip cursor={{ fill: "#f3f2ef" }} content={<ChartTip fmt={inr} />} />
-              <Bar dataKey="Fixed" stackId="a" fill="var(--series-1)" stroke="#fff" strokeWidth={2} maxBarSize={28} />
-              <Bar dataKey="Variable" stackId="a" fill="var(--series-2)" stroke="#fff" strokeWidth={2} radius={[4, 4, 0, 0]} maxBarSize={28} />
-            </BarChart>
-          </ResponsiveContainer>
-        </Card>
-        <Card title="Income vs expenditure" extra={<div className="legend"><span><i style={{ background: "var(--series-1)" }} />Income</span><span><i style={{ background: "var(--series-2)" }} />Net spend</span></div>}>
-          <ResponsiveContainer width="100%" height={220}>
-            <BarChart data={incExp} margin={{ top: 4, right: 4, left: -8, bottom: 0 }} barGap={2}>
-              <CartesianGrid vertical={false} stroke="#efeeea" />
-              <XAxis dataKey="label" tick={AXIS} tickLine={false} axisLine={{ stroke: "#e6e5e1" }} />
-              <YAxis tick={AXIS} tickLine={false} axisLine={false} tickFormatter={inrShort} width={50} />
-              <Tooltip cursor={{ fill: "#f3f2ef" }} content={<ChartTip fmt={inr} />} />
-              <Bar dataKey="Income" fill="var(--series-1)" radius={[4, 4, 0, 0]} maxBarSize={16} />
-              <Bar dataKey="Expenditure" name="Net spend" fill="var(--series-2)" radius={[4, 4, 0, 0]} maxBarSize={16} />
-            </BarChart>
-          </ResponsiveContainer>
-        </Card>
-      </div>
-    </>
+/** First-run steps. Goes away by itself once both are done. */
+function Setup() {
+  const { data: links } = useApi<any>("/integrations");
+  const { data: people } = useApi<any[]>("/people?include_contacts=true");
+  const [hidden, setHidden] = useState(true);
+  useEffect(() => { setHidden(localStorage.getItem("setup-hidden") === "1"); }, []);
+  if (hidden || !links || !people) return null;
+  const steps = [
+    { done: links.google.connected, title: "Connect Gmail", why: "Bank alerts, rides and orders come in by themselves.", href: "/settings", go: "Connect" },
+    { done: people.some((p) => p.source === "contacts"), title: "Import your contacts", why: "So friends aren’t mistaken for shops.", href: "/people?import=1", go: "Import" },
+  ];
+  if (steps.every((s) => s.done)) return null;
+  return (
+    <Card title="Finish setting up" extra={<button className="link" onClick={() => { localStorage.setItem("setup-hidden", "1"); setHidden(true); }}>Hide</button>}>
+      <ol className="steps">{steps.map((s) => <li key={s.title} className={s.done ? "done" : ""}>
+        <span className="tick" aria-hidden="true">{s.done && "✓"}</span>
+        <div className="grow"><b>{s.title}</b>{s.done ? <span className="sr"> (done)</span> : <div className="muted">{s.why}</div>}</div>
+        {!s.done && <Link className="btn small" href={s.href}>{s.go}</Link>}</li>)}</ol>
+    </Card>
   );
 }

@@ -1,3 +1,4 @@
+from collections import Counter
 from datetime import date, datetime, timedelta
 from typing import Literal
 from uuid import UUID
@@ -12,6 +13,7 @@ from ..cash import conversation
 from ..cash import service as cash
 from ..cash import twilio, whatsapp
 from ..cash.parser import CashItem, categorise, parse_items
+from ..classification import learn, suggest
 from ..classification.catalogue import CATEGORIES, FIXED_CATEGORIES
 from ..classification.engine import apply_classification
 from ..config import get_settings
@@ -24,7 +26,7 @@ from ..models import (Account, CashEntry, ClassificationRule, EmailEvent, Mandat
                       PersonIdentifier, Receipt, Reimbursement, ReminderHistory, Subscription, Transaction,
                       TransactionMatch, User)
 from ..people.contacts import import_contacts, parse_file
-from ..processing.ledger import add_manual
+from ..processing.ledger import add_manual, recheck, recheck_if_upgraded
 from ..purchases.service import serialize as order_dict
 from ..sync.cron import run_jobs as run_background_jobs
 from . import serialize as S
@@ -45,6 +47,8 @@ TREATMENT_FOR_TYPE = {
     ("loan", "credit"): "liability_movement",       # you borrowed: a liability, not income
     ("loan_repayment", "credit"): "asset_movement",  # a friend repaid you
     ("loan_repayment", "debit"): "liability_movement",
+    ("cashback", "credit"): "income",
+    ("winnings", "credit"): "expense_reduction",    # poker nets out: buy-ins less winnings is what it cost you
     ("card_bill_payment", "debit"): "liability_movement", ("card_bill_payment", "credit"): "liability_movement",
 }
 
@@ -64,13 +68,17 @@ def overview(month: str | None = None, db: Session = Depends(get_db), user: User
     s, e = A.month_bounds(month)
     txns = A.ledger(db, user.id, s, e)
     prev = A.shift_month(month, -1)
+    ps, pe = A.month_bounds(prev)
+    prev_txns = A.ledger(db, user.id, ps, pe)
     insights = I.latest(db, user.id, month) or I.generate(db, user.id, month)
     db.commit()
     cats = A.by_category(txns)
     return {
         "month": month, "label": s.strftime("%B %Y"),
         "totals": A.totals(txns),
-        "previous_totals": A.totals(A.ledger(db, user.id, *A.month_bounds(prev))),
+        "previous_totals": A.totals(prev_txns),
+        "previous_label": ps.strftime("%B"),
+        "pace": A.pace(A.running(txns, s, e), A.running(prev_txns, ps, pe), complete=e < now_local()),
         "recurring": A.recurring_commitments(db, user.id),
         "daily": A.daily(txns, s, e),
         "monthly": A.monthly_series(db, user.id, 6, month),
@@ -186,6 +194,13 @@ class Correction(BaseModel):
 def correct_transaction(txn_id: UUID, body: Correction, db: Session = Depends(get_db),
                         user: User = Depends(current_user)):
     t = _get_txn(db, user, txn_id)
+    rule = _correct(db, user, t, body)
+    db.commit()
+    return {"transaction": S.txn(t, detail=True), "rule": _rule_dict(rule) if rule else None}
+
+
+def _correct(db: Session, user: User, t: Transaction, body: Correction) -> ClassificationRule | None:
+    """Write the user's answer onto the transaction (not committed)."""
     before = f"{t.category or 'uncategorised'} / {t.transaction_type}"
     if body.new_person_name:
         p = _get_or_create_person(db, user, body.new_person_name)
@@ -207,6 +222,10 @@ def correct_transaction(txn_id: UUID, body: Correction, db: Session = Depends(ge
                                                   "cash_withdrawal": "Cash withdrawal"}.get(t.transaction_type, "People")
     elif t.transaction_type == "investment":
         t.category, t.subcategory = "Investments", t.subcategory
+    elif t.transaction_type == "cashback":
+        t.category, t.subcategory = "Income", "Cashback"
+    elif t.transaction_type == "winnings":
+        t.category, t.subcategory = "Entertainment", "Poker"
     elif t.transaction_type == "income" and not t.category:
         t.category, t.subcategory = "Income", "Other income"
     if body.notes is not None:
@@ -244,11 +263,105 @@ def correct_transaction(txn_id: UUID, body: Correction, db: Session = Depends(ge
     t.needs_review, t.review_prompt = False, None
     t.classification_reason = [f"Corrected by you on {today_local():%d %b %Y} (was {before})"]
 
-    rule = None
-    if body.create_rule:
-        rule = _rule_from(db, user, t)
+    return _rule_from(db, user, t) if body.create_rule else None
+
+
+class Resolve(BaseModel):
+    option: str = Field(max_length=60)
+    split_with: list[str] = Field(default_factory=list, max_length=30)   # names; the bill is split equally
+
+
+@router.post("/transactions/{txn_id}/resolve")
+def resolve(txn_id: UUID, body: Resolve, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """One-tap answer from the review queue. Never creates a rule: repeated
+    identical answers are what teach the classifier (classification.learn)."""
+    t = _get_txn(db, user, txn_id)
+    c, merchant_id = Correction(), None
+    if body.option == suggest.ACCEPT:
+        if not t.category or t.accounting_treatment == "unclassified":
+            raise HTTPException(422, "There is no suggestion to accept")
+        c.transaction_type, c.category, c.subcategory = t.transaction_type, t.category, t.subcategory
+        c.accounting_treatment, merchant_id = t.accounting_treatment, t.merchant_id
+    elif body.option.startswith(suggest.LIKE):
+        try:
+            p = _get_txn(db, user, UUID(body.option.removeprefix(suggest.LIKE)))
+        except ValueError:
+            raise HTTPException(422, "Unknown option") from None
+        if p.classification_source != "manual" or p.direction != t.direction:
+            raise HTTPException(422, "That answer cannot be reused here")
+        c.transaction_type, c.category, c.subcategory = p.transaction_type, p.category, p.subcategory
+        c.accounting_treatment, merchant_id = p.accounting_treatment, p.merchant_id
+    else:
+        o = suggest.OPTIONS.get(body.option)
+        if not o or o.direction != t.direction:
+            raise HTTPException(422, "Unknown option")
+        c.transaction_type, c.category, c.subcategory = o.type, o.category, o.subcategory
+        if o.type == "refund":
+            c.category, c.subcategory = ("Other", "Uncategorised") if t.category in (None, "Transfers") else (
+                t.category, t.subcategory)
+        if o.type == "shared_expense" and t.category not in (None, "Transfers"):
+            c.category, c.subcategory = t.category, t.subcategory
+        if o.merchant:
+            merchant_id = db.scalar(select(Merchant.id).where(Merchant.name == o.merchant,
+                                                              Merchant.user_id.is_(None)))
+        if o.type == "reimbursement":
+            c.expense_transaction_id = _debt_repaid_by(db, user, t)
+    if c.transaction_type == "shared_expense":
+        names = list({n.strip().lower(): n.strip() for n in body.split_with if n.strip()}.values())
+        if not names:
+            raise HTTPException(422, "Who did you split it with?")
+        share = round(t.amount / (len(names) + 1), 2)
+        if share <= 0:
+            raise HTTPException(422, "This amount is too small to split")
+        c.shared_with = [Share(name=n, amount=share) for n in names]
+    if merchant_id:
+        t.merchant_id, t.counterparty_type, t.person_id = merchant_id, "merchant", None
+    _correct(db, user, t, c)
+    db.flush()
+    also = recheck(db, user.id, t.counterparty_name) if t.counterparty_name else 0
     db.commit()
-    return {"transaction": S.txn(t, detail=True), "rule": _rule_dict(rule) if rule else None}
+    db.refresh(t)       # merchant / person were set by id
+    return {"transaction": S.txn(t), "also_resolved": also}
+
+
+def _debt_repaid_by(db: Session, user: User, t: Transaction) -> UUID | None:
+    """The shared bill this credit settles, when exactly one open share fits."""
+    if not t.person_id:
+        return None
+    fits = [r for r in db.scalars(select(Reimbursement).where(
+        Reimbursement.user_id == user.id, Reimbursement.person_id == t.person_id,
+        Reimbursement.status.in_(("outstanding", "partial")))).all()
+        if abs(r.amount_expected - (r.amount_received or 0) - t.amount) <= 1]
+    return fits[0].expense_transaction_id if len(fits) == 1 else None
+
+
+@router.post("/transactions/{txn_id}/reopen")
+def reopen(txn_id: UUID, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Undo an answer: back to the review queue, with what it recorded removed."""
+    t = _get_txn(db, user, txn_id)
+    if t.classification_source != "manual" or t.source_type != "email":
+        raise HTTPException(409, "Only an answered bank transaction can be undone")
+    for r in db.scalars(select(Reimbursement).where(Reimbursement.user_id == user.id, or_(
+            Reimbursement.expense_transaction_id == t.id, Reimbursement.reimbursement_transaction_id == t.id))).all():
+        if r.reimbursement_transaction_id == t.id:      # this credit had repaid a share
+            r.amount_received = max(0.0, (r.amount_received or 0) - t.amount)
+            r.reimbursement_transaction_id = None
+            r.status = _reim_status(r)
+        elif not r.amount_received:
+            db.delete(r)
+        else:
+            raise HTTPException(409, "Someone has already paid you back for this. Edit it instead.")
+    t.classification_source = t.category = t.subcategory = t.merchant_id = t.person_id = None
+    t.related_transaction_id, t.counterparty_type, t.transaction_type = None, "unknown", "unknown"
+    db.flush()
+    apply_classification(db, t)
+    t.needs_review = True
+    if t.counterparty_name:
+        recheck(db, user.id, t.counterparty_name)       # answers copied from this one are asked again
+        t.needs_review = True
+    db.commit()
+    db.refresh(t)
+    return S.txn(t)
 
 
 def _reim_status(r: Reimbursement) -> str:
@@ -348,7 +461,19 @@ def _rule_dict(r: ClassificationRule) -> dict:
 def review_queue(db: Session = Depends(get_db), user: User = Depends(current_user)):
     rows = db.scalars(select(Transaction).where(Transaction.user_id == user.id, Transaction.needs_review.is_(True))
                       .order_by(Transaction.transaction_date.desc())).unique().all()
-    return [S.txn(t) for t in rows]
+    past = learn.history(db, user.id)
+    names = db.scalars(select(Transaction.counterparty_name).where(
+        Transaction.user_id == user.id, Transaction.direction == "debit")).all()
+    payees = Counter(learn.name_key(n) for n in names)
+    return [{**S.txn(t), "suggest": suggest.suggest(t, past, payees)} for t in rows]
+
+
+@router.post("/review/recheck")
+def review_recheck(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Called when the queue opens; does work only after the classifier was upgraded."""
+    cleared = recheck_if_upgraded(db, user.id)
+    db.commit()
+    return {"cleared": cleared}
 
 
 class ManualTxn(BaseModel):

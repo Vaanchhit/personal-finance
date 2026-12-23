@@ -94,6 +94,36 @@ def by_merchant(txns: list[Transaction], limit: int = 12) -> list[dict]:
     return sorted(rows, key=lambda r: -r["amount"])[:limit]
 
 
+def running(txns: list[Transaction], start: datetime, end: datetime) -> list[float]:
+    """Net spend so far at the end of each day, up to today for the month in progress."""
+    days: dict[date, float] = defaultdict(float)
+    for t in txns:
+        if is_expense(t):
+            days[t.transaction_date.date()] += t.amount
+        elif is_reduction(t):
+            days[t.transaction_date.date()] -= t.amount
+    last = min(end.date(), today_local()) if start.date() <= today_local() else end.date()
+    out, total, d = [], 0.0, start.date()
+    while d <= last:
+        total += days[d]
+        out.append(round(total, 2))
+        d += timedelta(days=1)
+    return out
+
+
+def pace(current: list[float], previous: list[float], complete: bool) -> dict:
+    """This month's running spend beside last month's. A month in progress is
+    compared at the same day, never against the whole of last month."""
+    at = lambda xs, i: xs[i] if i < len(xs) else None  # noqa: E731
+    if not current or not previous:
+        same = 0.0
+    else:
+        same = previous[-1] if complete else previous[min(len(current), len(previous)) - 1]
+    return {"days": [{"day": i + 1, "current": at(current, i), "previous": at(previous, i)}
+                     for i in range(max(len(current), len(previous)))],
+            "through_day": len(current), "complete": complete, "previous_same_point": same}
+
+
 def daily(txns: list[Transaction], start: datetime, end: datetime) -> list[dict]:
     days: dict[date, float] = defaultdict(float)
     for t in txns:

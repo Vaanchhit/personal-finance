@@ -1,78 +1,88 @@
 "use client";
-import { ReactNode, useEffect } from "react";
+import Link from "next/link";
+import { ReactNode, useEffect, useRef } from "react";
 import { inr } from "@/lib/api";
+
+/** Chart axis text, shared by every chart. */
+export const AXIS = { fontSize: 12, fill: "#626873" };
+export const GRID = "#eceef1";
 
 export function Card({ title, extra, children, className = "", flush = false }:
   { title?: ReactNode; extra?: ReactNode; children: ReactNode; className?: string; flush?: boolean }) {
   return (
     <section className={`card ${flush ? "flush" : ""} ${className}`}>
-      {(title || extra) && <div className="card-head" style={flush ? { padding: "16px 20px 0" } : undefined}>
-        {title && <h2>{title}</h2>}{extra}</div>}
+      {(title || extra) && <div className="card-head">{title && <h2>{title}</h2>}{extra}</div>}
       {children}
     </section>
   );
 }
 
-export function Stat({ label, value, delta }: { label: string; value: ReactNode; delta?: ReactNode }) {
-  return (
-    <div className="card stat">
-      <div className="label">{label}</div>
-      <div className="value">{value}</div>
-      {delta && <div className="delta">{delta}</div>}
-    </div>
-  );
+/** A quiet row of supporting numbers. */
+export function Facts({ items }: { items: { label: string; value: ReactNode; note?: ReactNode }[] }) {
+  return <dl className="facts">{items.map((f) => (
+    <div key={f.label}><dt>{f.label}</dt><dd>{f.value}</dd>{f.note && <dd className="note">{f.note}</dd>}</div>))}</dl>;
 }
 
 export function PageHead({ title, sub, children }: { title: string; sub?: ReactNode; children?: ReactNode }) {
   return (
-    <div className="page-head">
-      <div><h1>{title}</h1>{sub && <div className="sub">{sub}</div>}</div>
+    <header className="page-head">
+      <div><h1>{title}</h1>{sub && <p className="sub">{sub}</p>}</div>
       {children && <div className="row">{children}</div>}
-    </div>
+    </header>
   );
 }
 
-export function Drawer({ open, onClose, children }: { open: boolean; onClose: () => void; children: ReactNode }) {
-  useEffect(() => {
-    const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
-  }, [onClose]);
-  if (!open) return null;
-  return (<><div className="drawer-bg" onClick={onClose} /><aside className="drawer" role="dialog">{children}</aside></>);
+/** Extra detail, closed until asked for. */
+export function More({ title, children, open }: { title: ReactNode; children: ReactNode; open?: boolean }) {
+  return <details className="fold" open={open}><summary>{title}</summary><div className="fold-body">{children}</div></details>;
 }
 
-export function Confidence({ value, source }: { value: number; source?: string | null }) {
-  const pct = Math.round(value * 100);
-  const tone = pct >= 90 ? "good" : pct >= 80 ? "info" : "warn";
-  return <span className={`badge ${tone}`} title={source ? `Source: ${source}` : undefined}>{pct}%</span>;
+/** Native dialog: focus stays inside, Escape closes, the page behind is inert. */
+export function Sheet({ open, onClose, label, bottom = false, children }:
+  { open: boolean; onClose: () => void; label: string; bottom?: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open && !d.open) { d.showModal(); if (!d.contains(document.activeElement) || !document.activeElement?.matches("input")) d.focus(); }   // on the panel itself, so it survives loading
+    if (!open && d.open) d.close();
+  }, [open]);
+  return (
+    <dialog ref={ref} tabIndex={-1} className={bottom ? "sheet bottom" : "sheet"} aria-label={label} onClose={() => open && onClose()}
+      onClick={(e) => e.target === e.currentTarget && onClose()}>
+      {open && <div className="sheet-body">{children}</div>}
+    </dialog>
+  );
 }
 
 export function Loading({ error }: { error?: string | null }) {
-  if (error) return <div className="error">Could not load: {error}. Is the backend reachable?</div>;
-  return <div className="empty">Loading…</div>;
+  if (error) return <div className="error" role="alert">This didn’t load ({error}). Check your connection, then refresh the page.</div>;
+  return <div className="empty" role="status">Loading…</div>;
 }
 
 export function ChartTip({ active, payload, label, fmt, labelFmt }: any) {
-  if (!active || !payload?.length) return null;
+  const rows = (payload ?? []).filter((p: any) => p.value != null);
+  if (!active || !rows.length) return null;
   return (
     <div className="chart-tip">
-      <div className="t">{labelFmt ? labelFmt(label, payload) : label}</div>
-      {payload.map((p: any) => (
-        <div key={p.dataKey}><i style={{ display: "inline-block", width: 8, height: 8, borderRadius: 2, background: p.color,
-          marginRight: 6 }} />{p.name}: <b>{fmt ? fmt(p.value) : p.value}</b></div>
+      <div className="t">{labelFmt ? labelFmt(label, rows) : label}</div>
+      {rows.map((p: any) => (
+        <div key={p.dataKey}><i style={{ background: p.color }} />{p.name}: <b>{fmt ? fmt(p.value) : p.value}</b></div>
       ))}
     </div>
   );
 }
 
-export function HBars({ rows, value, label, sub }:
-  { rows: any[]; value: (r: any) => number; label: (r: any) => string; sub?: (r: any) => string }) {
+/** Ranked bars. With `href`, each row opens the payments behind it. */
+export function HBars({ rows, value, label, sub, href }:
+  { rows: any[]; value: (r: any) => number; label: (r: any) => string; sub?: (r: any) => string; href?: (r: any) => string }) {
+  if (!rows.length) return <div className="muted">Nothing here yet.</div>;
   const max = Math.max(...rows.map(value), 1);
-  return <div className="stack" style={{ gap: 9 }}>{rows.map((r) => (
-    <div key={label(r)}>
-      <div className="row" style={{ justifyContent: "space-between", fontSize: 13 }}>
-        <span>{label(r)}{sub && <span className="muted"> · {sub(r)}</span>}</span><span style={{ fontVariantNumeric: "tabular-nums" }}>{inr(value(r))}</span></div>
-      <div className="bar-track"><div className="bar-fill" style={{ width: `${(value(r) / max) * 100}%` }} /></div>
-    </div>))}</div>;
+  return <ul className="bars">{rows.map((r) => {
+    const body = <>
+      <span className="bar-label"><span className="clip">{label(r)}{sub && <span className="muted"> {sub(r)}</span>}</span>
+        <span className="amt">{inr(value(r))}</span></span>
+      <span className="bar-track"><span className="bar-fill" style={{ width: `${Math.max(0, value(r) / max) * 100}%` }} /></span></>;
+    return <li key={label(r)}>{href ? <Link href={href(r)}>{body}</Link> : <div>{body}</div>}</li>;
+  })}</ul>;
 }

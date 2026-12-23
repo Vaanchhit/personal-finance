@@ -146,14 +146,15 @@ def _retry_add(retry: dict, mid: str, now: datetime, fetch_error: bool = False) 
 
 
 def _queue_rereads(db: Session, user_id, retry: dict) -> None:
-    """After a bank parser learned a new layout: put bank emails that were
-    skipped or never understood back on the retry list, once per version."""
+    """After a parser learned a new layout: put bank emails that were skipped or
+    never understood, and ride receipts that were never understood, back on the
+    retry list, once per version."""
     if state.get(db, user_id, PARSER_KEY).get("version") == PARSER_VERSION:
         return
     for ev in db.scalars(select(EmailEvent).where(
             EmailEvent.user_id == user_id, EmailEvent.provider == "gmail",
             EmailEvent.status.in_(("ignored", "failed")))).all():
-        if is_bank(ev.sender or ""):
+        if is_bank(ev.sender or "") or (ev.status == "failed" and ev.message_kind == "receipt"):
             retry[ev.message_id] = {"fetch_errors": 0, "since": datetime.min.isoformat(), "reread": True}
     # the sender list may have grown too: list the backfill period once more (known ids are skipped)
     integ = integration_for(db, user_id)

@@ -6,7 +6,7 @@ from .base import BARE_AMOUNT, OTP_PATTERN, EmailMessage, clean, moved_money, wi
 
 # Raise this when a bank parser learns a new layout: bank emails that were skipped
 # before are then read once more (gmail_sync._queue_rereads).
-PARSER_VERSION = 2
+PARSER_VERSION = 3
 BANK_PARSERS = [("hdfc", hdfc), ("icici", icici), ("sbi", sbi), ("axis", axis), ("kotak", kotak)]
 
 

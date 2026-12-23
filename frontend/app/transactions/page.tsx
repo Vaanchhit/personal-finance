@@ -14,14 +14,14 @@ function TransactionsInner() {
   const [search, setSearch] = useState(q);
   const [limit, setLimit] = useState(PAGE);
   const [open, setOpen] = useState<string | null>(params.get("id"));
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(params.get("add") === "1");
   const [filters, setFilters] = useState(!!(category || direction || month));
 
   // the address holds the filters, so a view can be bookmarked and Back works
   function set(changes: Record<string, string>) {
     const p = new URLSearchParams(params.toString());
     for (const [k, v] of Object.entries(changes)) { if (v) p.set(k, v); else p.delete(k); }
-    p.delete("id");
+    p.delete("id"); p.delete("add");
     setLimit(PAGE);
     router.replace(`/transactions${p.size ? `?${p}` : ""}`, { scroll: false });
   }
@@ -37,6 +37,7 @@ function TransactionsInner() {
     ...(direction && { direction }), ...(month && { month }) }).toString();
   const list = useApi<any>(`/transactions?${qs}`, { poll: POLL_MS });
   const { data: settings } = useApi<any>("/settings");
+  const stopAdding = () => { setAdding(false); if (params.has("add")) set({}); };     // so a refresh doesn't reopen the form
   const changed = () => { list.reload(); ledgerChanged(); };
   const on = [category, direction, month].filter(Boolean).length;
 
@@ -68,8 +69,8 @@ function TransactionsInner() {
         <button className="btn" disabled={list.loading || limit >= 500} onClick={() => setLimit(Math.min(500, limit + PAGE))}>
           {limit >= 500 ? "Search or filter to see older payments" : `Show more (${list.data.items.length} of ${list.data.total})`}</button></div>}
       <TxnDrawer id={open} onClose={() => setOpen(null)} onChanged={changed} />
-      <Sheet open={adding} onClose={() => setAdding(false)} label="Add a payment">
-        <ManualEntry categories={settings?.categories ?? {}} onCancel={() => setAdding(false)} onDone={() => { setAdding(false); changed(); }} />
+      <Sheet open={adding} onClose={stopAdding} label="Add a payment">
+        <ManualEntry categories={settings?.categories ?? {}} onCancel={stopAdding} onDone={() => { stopAdding(); changed(); }} />
       </Sheet>
     </>
   );

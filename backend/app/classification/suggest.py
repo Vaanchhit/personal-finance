@@ -3,6 +3,7 @@
 Order = a starting guess from what kind of payment it is (a small payment to a
 new individual is probably a ride) + evidence from your past answers (learn.py).
 These are predictions for you to confirm; nothing here writes to the ledger."""
+import re
 from dataclasses import dataclass
 
 from ..models import Transaction
@@ -10,6 +11,7 @@ from . import learn
 from .engine import _display_name
 
 SMALL, MEDIUM = 150, 400        # ₹: typical bike/auto fare; typical cab fare
+TOKEN = 5                       # ₹: too little to be a ride or a meal
 MAX_OPTIONS = 5
 HIGHLIGHT = 0.45                # show the first button as the likely answer above this share
 
@@ -35,6 +37,7 @@ OPTIONS: dict[str, Option] = {
     "groceries": Option("Groceries", "debit", "purchase", "Food", "Groceries"),
     "shopping": Option("Shopping", "debit", "purchase", "Shopping", "Online shopping"),
     "pharmacy": Option("Pharmacy", "debit", "purchase", "Health", "Pharmacy"),
+    "trial": Option("Trial charge", "debit", "purchase", "Subscriptions", "Trials"),
     "poker": Option("Poker", "debit", "purchase", "Entertainment", "Poker"),
     "lent": Option("I lent money", "debit", "loan"),
     "repaid": Option("I repaid a loan", "debit", "loan_repayment"),
@@ -42,6 +45,7 @@ OPTIONS: dict[str, Option] = {
     "transfer": Option("Personal transfer", "debit", "transfer", "Transfers", "People"),
     # money in
     "cashback": Option("Cashback", "credit", "cashback", "Income", "Cashback"),
+    "salary": Option("Salary", "credit", "income", "Income", "Salary"),
     "refund": Option("Refund", "credit", "refund"),
     "paid_back": Option("Paid me back", "credit", "reimbursement"),
     "poker_win": Option("Poker winnings", "credit", "winnings", "Entertainment", "Poker"),
@@ -53,21 +57,35 @@ OPTIONS: dict[str, Option] = {
 ACCEPT, LIKE = "accept", "like:"     # keep the app's guess / copy an earlier answer
 
 
+_BANK_TRANSFER = re.compile(r"\b(?:neft|rtgs|imps)\b", re.I)
+
+
 def _starting_guess(t: Transaction, v: learn.Vector, repeat: bool) -> tuple[dict[str, float], str | None]:
     """Option → weight for a first-time payee, and a question that fits."""
     if t.classification_source == "keyword":
         if t.subcategory in ("Restaurants", "Cafe"):
             return {ACCEPT: 1.0, "split": 0.6}, "Looks like food. Just you, or split with others?"
         return {ACCEPT: 1.0, "shopping": 0.2}, f"Looks like {(t.subcategory or '').lower()}. Right?"
+    if t.direction == "credit" and t.classification_source == "merchant":
+        small = v.amount <= SMALL
+        return ({"cashback": 0.6 if small else 0.35, "refund": 0.4 if small else 0.6, "income": 0.05}, t.review_prompt)
     if t.classification_source in ("order", "rule", "merchant", "llm") and t.category:
         return {ACCEPT: 1.0}, t.review_prompt
     known = t.person_id is not None
     if t.direction == "credit":
+        if v.amount > SMALL and _BANK_TRANSFER.search(f"{t.payment_method or ''} {t.raw_description}"):
+            return ({"salary": 0.35, "income": 0.2, "gift_in": 0.2, "refund": 0.15, "paid_back": 0.1}
+                    if v.kind == "business" else
+                    {"gift_in": 0.3, "paid_back": 0.3, "salary": 0.15, "loan_back": 0.15, "income": 0.1}), \
+                "Money by bank transfer. What is it for?"
         if v.kind == "business":
             small = v.amount <= SMALL
             return ({"cashback": 0.7 if small else 0.3, "refund": 0.3 if small else 0.6, "income": 0.15},
                     "Small credit from a business. Cashback?" if small else None)
         return {"paid_back": 0.45, "poker_win": 0.2, "gift_in": 0.2, "loan_back": 0.12, "income": 0.05}, None
+    if v.amount <= TOKEN and not known:
+        return ({"trial": 0.6, "transfer": 0.15, "shopping": 0.1, "food": 0.1},
+                "Tiny payment. A trial or a payment check?")
     if v.kind == "business":
         return {"food": 0.25, "delivery": 0.2, "shopping": 0.25, "groceries": 0.2, "pharmacy": 0.1}, None
     # paid to an individual: drivers are strangers you rarely pay twice
@@ -123,7 +141,7 @@ def suggest(t: Transaction, past: list, payees: dict[str, int] | None = None) ->
     for e in learn.evidence(t, past).values():
         p = e["example"]
         key = ACCEPT if ACCEPT in guess and _same_as_guess(t, p) else _option_for(p)
-        if ACCEPT in guess and key not in guess and not e["same"]:
+        if (ACCEPT in guess or t.classification_source == "merchant") and key not in guess and not e["same"]:
             continue        # the name already says what this is: lookalike payments add nothing
         scores[key] = scores.get(key, 0) + e["score"]
         examples.setdefault(key, p)

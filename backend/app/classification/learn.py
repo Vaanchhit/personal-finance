@@ -20,6 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import Transaction
+from .catalogue import MERCHANTS, shop_in
 
 MIN_ANSWERS_BUSINESS = 3
 MIN_ANSWERS_PERSON = 5      # the same friend can mean dinner one day and a loan the next
@@ -32,6 +33,8 @@ ALWAYS_ASK = {"reimbursement", "shared_expense", "loan", "loan_repayment", "unkn
 _TYPE_ONLY = {"reimbursement", "shared_expense", "loan", "loan_repayment", "own_transfer", "gift", "transfer"}
 
 WEIGHTS = {"payee": 0.60, "amount": 0.20, "kind": 0.10, "time": 0.06, "weekend": 0.04}
+# A UPI ID collected through a payment gateway ('shop.payu@axisbank') belongs to a business.
+_GATEWAY = re.compile(r"\b(?:payu|razorpay|rzp|cashfree|billdesk|ccavenue)\b", re.I)
 _WORD = re.compile(r"[a-z0-9]+")
 
 
@@ -65,6 +68,9 @@ def vector(t: Transaction) -> Vector:
     when = t.transaction_date
     name = (t.counterparty_name or "").strip(" .,-")
     person = _looks_like_person(name) or (bool(name) and "@" not in name and len(name.split()) == 1)
+    if any(shop_in(p, name) for shop in MERCHANTS for p in shop[3]):
+        person = False          # 'Flipkart' is one word but nobody's name
+    person = person and not _GATEWAY.search(t.counterparty_identifier or "")
     return Vector(payee_key(t), t.direction, float(t.amount), "person" if person else "business",
                   when.hour // 6, when.weekday() >= 5)
 

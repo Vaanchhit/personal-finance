@@ -5,7 +5,7 @@ import re
 import uuid
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..classification.engine import apply_classification
@@ -45,6 +45,12 @@ def resolve_account(db: Session, user_id, institution: str, mask: str | None, pa
     if acct:
         return acct
     label = INSTITUTION_NAMES.get(institution, institution.upper())
+    if mask and institution != "unknown":
+        # an earlier alert that named no account number opened this one: now we know its number
+        if acct := db.scalar(select(Account).where(Account.user_id == user_id, Account.institution == institution,
+                                                   Account.account_type == acct_type, Account.mask.is_(None))):
+            acct.mask, acct.name = mask, f"{acct.name} ••{mask}"
+            return acct
     acct = Account(user_id=user_id, institution=institution, account_type=acct_type, mask=mask,
                    name=f"{label} {'Card' if acct_type == 'credit_card' else 'Account'}" + (f" ••{mask}" if mask else ""),
                    identifiers=[])
@@ -147,18 +153,23 @@ def ingest_parsed(db: Session, user_id: uuid.UUID, p: ParsedTransaction, source_
 
 # Raise this when the classifier learns something new: each user's waiting
 # transactions are then re-checked once.
-ENGINE_VERSION = 2
+ENGINE_VERSION = 3
 
 
-def recheck(db: Session, user_id, payee: str | None = None) -> int:
+def recheck(db: Session, user_id, payee: str | None = None, upgraded: bool = False) -> int:
     """Re-classify transactions waiting in review (or filled in from past
     answers) with today's knowledge. Your own answers are never touched.
+    After an upgrade, automatic shop and salary answers are checked again too.
     Returns how many no longer need review."""
+    again = [Transaction.needs_review.is_(True), Transaction.classification_source == "learned"]
+    if upgraded:
+        again += [Transaction.classification_source == "merchant",
+                  and_(Transaction.classification_source == "system", Transaction.subcategory == "Salary")]
     q = select(Transaction).where(
         Transaction.user_id == user_id, Transaction.source_type == "email", Transaction.status == "success",
         Transaction.transaction_type != "reversal",
         or_(Transaction.classification_source.is_(None), Transaction.classification_source != "manual"),
-        or_(Transaction.needs_review.is_(True), Transaction.classification_source == "learned"))
+        or_(*again))
     if payee is not None:
         q = q.where(func.lower(Transaction.counterparty_name) == payee.lower())
     cleared = 0
@@ -166,6 +177,10 @@ def recheck(db: Session, user_id, payee: str | None = None) -> int:
         if any("generic fallback parser" in r for r in t.classification_reason or []):
             continue        # the bank format itself was not recognised: a person must look
         was = t.needs_review
+        if t.classification_source == "merchant":       # the shop may no longer fit, and a refund may not be one
+            t.merchant_id, t.counterparty_type = None, "unknown"
+            if t.transaction_type == "refund":
+                t.related_transaction_id = None
         apply_classification(db, t)
         cleared += was and not t.needs_review
         _link_refund(db, t)
@@ -176,7 +191,7 @@ def recheck(db: Session, user_id, payee: str | None = None) -> int:
 def recheck_if_upgraded(db: Session, user_id) -> int:
     if state.get(db, user_id, "engine").get("version") == ENGINE_VERSION:
         return 0
-    cleared = recheck(db, user_id)
+    cleared = recheck(db, user_id, upgraded=True)
     state.put(db, user_id, "engine", {"version": ENGINE_VERSION})
     return cleared
 

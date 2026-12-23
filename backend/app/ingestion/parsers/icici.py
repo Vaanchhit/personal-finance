@@ -3,7 +3,7 @@ import re
 
 from .base import AMOUNT, EmailMessage, ParsedTransaction, clean, hints_for, parse_date, to_amount
 
-SENDERS = ("icicibank.com",)
+SENDERS = ("icicibank.com", "icici.bank.in")
 DATE = r"(\d{1,2}-[A-Za-z]{3}-\d{2,4})"
 
 UPI_DEBIT = re.compile(r"Acct XX(\d{3,4}) debited for " + AMOUNT + r" on " + DATE +

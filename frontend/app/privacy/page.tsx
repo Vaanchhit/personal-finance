@@ -17,8 +17,8 @@ export default function Privacy() {
       <h2>Gmail access</h2>
       <ul>
         <li>Connecting Gmail is optional. Access is <b>read-only</b>: Ledger cannot send, change or delete email.</li>
-        <li>Google&apos;s read-only permission covers the whole mailbox. Ledger limits itself to a fixed list of banks,
-          shops and ride or delivery services. To find those among new messages it checks message headers, such as the
+        <li>Google&apos;s read-only permission covers the whole mailbox. Ledger limits itself to a fixed list of banks
+          (including any official .bank.in address), shops and ride or delivery services. To find those among new messages it checks message headers, such as the
           sender. It opens the full text only of messages from senders on the list.</li>
         <li>The access token is encrypted before it is stored.</li>
       </ul>
@@ -28,7 +28,9 @@ export default function Privacy() {
         <li>Your sign-in email address and settings.</li>
         <li>Transactions and purchases taken from emails: amounts, dates, merchants or payees, payment references and
           items bought.</li>
-        <li>For each processed email: its sender, subject, date and a fingerprint. The full email text is not stored.</li>
+        <li>For each processed email: its sender, subject, date and a fingerprint. The full email text is not stored.
+          For one-time codes the subject is not stored either. If a sender looks like a bank Ledger does not read, only
+          its web domain is noted, so Settings can tell you.</li>
         <li>Anything you add yourself, such as contacts, notes, cash entries and WhatsApp messages about cash
           spending.</li>
       </ul>

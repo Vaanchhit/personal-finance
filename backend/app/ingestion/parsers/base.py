@@ -10,6 +10,15 @@ from datetime import datetime
 from dateutil import parser as dateparser
 
 AMOUNT = r"(?:Rs\.?|INR|₹)\s?([\d,]+(?:\.\d{1,2})?)"
+LINK = re.compile(r"(?:https?://|www\.)\S+", re.I)
+# Help text printed under real alerts: "never share your OTP", "if the payment failed, call us".
+ADVICE = re.compile(r"\b(?:if|in case|unless|never|do not|don['’]?t)\b[^.!?]{0,160}", re.I)
+MOVED = re.compile(r"\b(debited|credited|spent|received|paid|withdrawn|transferred|charged|deducted|"
+                   r"made an? (?:\w+ )?payment|payment of [^.]{0,12}\d(?:\.\d+)? (?:is |was )?successful)\b", re.I)
+NOT_YET = re.compile(r"\b(?:be|not|not been|yet to be|get)\s*$", re.I)
+A_REQUEST = re.compile(r"\s+(?:an? )?(?:\w+ )?request", re.I)
+BARE_AMOUNT = r"(?<![\d.])(\d[\d,]*\.\d{2})(?![\d.])"     # 'debited for amount 649.00'
+NEAR = 80       # characters between an amount and the words saying it moved
 OTP_PATTERN = re.compile(r"\b(OTP|one[- ]time password|verification code)\b", re.I)
 
 
@@ -84,8 +93,26 @@ def clean(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def without_advice(text: str) -> str:
+    """The text without links and help sentences, so words in a footer never
+    decide what an email is. ('FraudPreLogin' in a link once hid real payments.)"""
+    return ADVICE.sub(" ", LINK.sub(" ", text))
+
+
+def moved_money(text: str, amount_pattern: str = AMOUNT) -> tuple[re.Match, str] | None:
+    """(amount, verb) for the first amount that the text says has moved."""
+    verbs = [m for m in MOVED.finditer(text) if not NOT_YET.search(text[max(0, m.start() - 20):m.start()])
+             and not A_REQUEST.match(text[m.end():m.end() + 40])]
+    for amount in re.finditer(amount_pattern, text, re.I):
+        gap, verb = min(((max(v.start() - amount.end(), amount.start() - v.end(), 0), v.group(1).lower())
+                         for v in verbs), default=(NEAR + 1, ""))
+        if gap <= NEAR:
+            return amount, verb
+    return None
+
+
 def hints_for(text: str) -> list[str]:
-    t = text.lower()
+    t = without_advice(text).lower()
     hints = []
     for word, hint in [("refund", "refund"), ("reversed", "reversal"), ("reversal", "reversal"),
                        ("autopay", "autopay"), ("mandate", "autopay"), ("e-mandate", "autopay"),

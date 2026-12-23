@@ -6,17 +6,32 @@ A read-only Gmail grant can technically read the whole mailbox; this list
 a filter, not a security boundary."""
 from datetime import date
 
-from .parsers import kotak
+from .parsers import axis, hdfc, icici, kotak, sbi
 from .parsers.orders import ORDER_DOMAINS
 from .parsers.receipts import PROVIDERS
 
-BANK_DOMAINS = sorted({*kotak.SENDERS, "hdfcbank.net", "hdfcbank.bank.in", "icicibank.com", "sbi.co.in",
-                       "alerts.sbi.co.in", "axisbank.com", "yesbank.in", "yes.bank.in"})
+# Banks whose alerts have their own reader. Any other sender below goes through
+# the general reader, and you confirm each payment it finds.
+KNOWN_BANKS = ["Kotak", "HDFC", "ICICI", "SBI", "Axis"]
+# "bank.in" covers every address ending in .bank.in, which only licensed Indian banks can get.
+BANK_DOMAINS = sorted({"bank.in", "yesbank.in", *kotak.SENDERS, *hdfc.SENDERS, *icici.SENDERS, *sbi.SENDERS,
+                       *axis.SENDERS})
 RECEIPT_DOMAINS = sorted({d for domains in PROVIDERS.values() for d in domains})
 
 
 def domains() -> list[str]:
     return sorted({*BANK_DOMAINS, *RECEIPT_DOMAINS, *ORDER_DOMAINS})
+
+
+def is_bank(sender: str) -> bool:
+    s = sender.strip().lower()
+    return any(s.endswith("@" + d) or s.endswith("." + d) for d in BANK_DOMAINS)
+
+
+def unread_bank(sender: str) -> str | None:
+    """The domain of a sender that looks like a bank but is not on the list."""
+    domain = sender.strip().lower().rpartition("@")[2]
+    return domain if "bank" in domain and not is_allowed(sender) else None
 
 
 def is_allowed(sender: str) -> bool:
@@ -25,5 +40,5 @@ def is_allowed(sender: str) -> bool:
 
 
 def gmail_query(after: date | None = None) -> str:
-    q = f"from:({' OR '.join(domains())}) -subject:OTP -\"one time password\""
+    q = f"from:({' OR '.join(domains())}) -subject:OTP"
     return f"{q} after:{after:%Y/%m/%d}" if after else q

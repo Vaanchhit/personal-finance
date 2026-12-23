@@ -107,7 +107,7 @@ def test_lease_is_released_even_when_the_sync_raises(db, user, monkeypatch):
 def test_retried_ids_get_one_attempt_per_tick(db, user):
     """Reviewer repro: unparseable mail that history keeps re-listing."""
     connect(db, user, "400")
-    msgs = {f"u{k}": gmail_msg(f"u{k}", "alerts@hdfcbank.net", f"Gibberish notice {k} nothing parseable here")
+    msgs = {f"u{k}": gmail_msg(f"u{k}", "alerts@hdfcbank.net", f"Gibberish Rs 5 notice {k} nothing parseable here")
             for k in range(15)}
     c, _ = real_client(msgs, history=list(msgs))
     now, previous = NOW, 0

@@ -28,9 +28,10 @@ from sqlalchemy.orm import Session
 from ..clock import now_local
 from ..config import get_settings
 from ..crypto import decrypt
+from ..ingestion.parsers import PARSER_VERSION
 from ..ingestion.parsers.orders import ORDER_DOMAINS
 from ..ingestion.pipeline import MAX_ATTEMPTS, ingest_email, run_post_ingest_jobs
-from ..ingestion.senders import gmail_query, is_allowed
+from ..ingestion.senders import gmail_query, is_allowed, is_bank, unread_bank
 from ..integrations import google
 from ..models import EmailEvent, Integration, User
 from . import gmail_cadence, state
@@ -43,6 +44,9 @@ NOTICE_KEY = "gmail_notice"
 MAX_FETCH_ERRORS = 3                 # Gmail errors on one message before it leaves the backlog for the retry list
 RETRY_AFTER = timedelta(minutes=25)  # a failed message is retried on a later tick, not the same one
 RETRIES_PER_TICK = 10
+PARSER_KEY = "parsers"
+UNREAD_BANKS_KEY = "unread_banks"    # {domain: emails seen} for banks that are not on the sender list
+REREADS_PER_TICK = 40
 MAX_RETRY_BACKOFF = timedelta(hours=24)
 LEASE_KEY = "gmail_lock"
 LEASE_SECONDS = 120                  # longer than any sync call (tick budget 45 s); expires if the holder dies
@@ -74,6 +78,10 @@ def _start_run(db: Session, user: User, integ: Integration, client, now: datetim
     """Decide what this run must cover; history ids are cheap, so list them all now."""
     s = get_settings()
     notice = None
+    parsers = state.get(db, user.id, PARSER_KEY)
+    if relist := parsers.pop("relist", False):
+        integ.history_id = None
+        state.put(db, user.id, PARSER_KEY, parsers)
     if integ.history_id:
         ids, token, latest = [], None, None
         try:
@@ -101,7 +109,7 @@ def _start_run(db: Session, user: User, integ: Integration, client, now: datetim
             notice = "Gmail's change history had expired; caught up with a sender-filtered listing"
         integ.history_id = None
     cad = state.get(db, user.id, gmail_cadence.KEY)
-    since = (datetime.fromisoformat(cad["last_message_at"]) - timedelta(days=1)) if cad.get("last_message_at") \
+    since = (datetime.fromisoformat(cad["last_message_at"]) - timedelta(days=1)) if cad.get("last_message_at") and not relist \
         else now - timedelta(days=s.gmail_backfill_days)
     return {"mode": "query", "pending": [], "query": gmail_query(since.date()), "page_token": None,
             "target_history": str(client.profile().get("historyId") or ""), "listing_done": False,
@@ -137,6 +145,21 @@ def _retry_add(retry: dict, mid: str, now: datetime, fetch_error: bool = False) 
         e["fetch_errors"] += 1
 
 
+def _queue_rereads(db: Session, user_id, retry: dict) -> None:
+    """After a bank parser learned a new layout: put bank emails that were
+    skipped or never understood back on the retry list, once per version."""
+    if state.get(db, user_id, PARSER_KEY).get("version") == PARSER_VERSION:
+        return
+    for ev in db.scalars(select(EmailEvent).where(
+            EmailEvent.user_id == user_id, EmailEvent.provider == "gmail",
+            EmailEvent.status.in_(("ignored", "failed")))).all():
+        if is_bank(ev.sender or ""):
+            retry[ev.message_id] = {"fetch_errors": 0, "since": datetime.min.isoformat(), "reread": True}
+    # the sender list may have grown too: list the backfill period once more (known ids are skipped)
+    integ = integration_for(db, user_id)
+    state.put(db, user_id, PARSER_KEY, {"version": PARSER_VERSION, "relist": bool(integ and integ.last_sync_at)})
+
+
 def _retry_due(e: dict, now: datetime) -> bool:
     """Ingest failures wait RETRY_AFTER; repeated fetch errors back off exponentially (up to a day).
     An id is never dropped for fetch errors alone."""
@@ -146,14 +169,17 @@ def _retry_due(e: dict, now: datetime) -> bool:
 
 def _process_retries(db: Session, user: User, client, retry: dict, now: datetime, deadline: float | None,
                      stats: dict, done: set) -> None:
-    due = [m for m, e in retry.items() if m not in done and _retry_due(e, now)][:RETRIES_PER_TICK]
+    ready = [m for m, e in retry.items() if m not in done and _retry_due(e, now)]
+    due = ([m for m in ready if not retry[m].get("reread")][:RETRIES_PER_TICK]
+           + [m for m in ready if retry[m].get("reread")][:REREADS_PER_TICK])
     for mid in due:
         if _out_of_time(deadline):
             return
         done.add(mid)            # at most one attempt per id per tick
         ev = db.scalar(select(EmailEvent).where(EmailEvent.user_id == user.id, EmailEvent.provider == "gmail",
                                                 EmailEvent.message_id == mid))
-        if ev and (ev.status != "failed" or (ev.attempts or 1) >= MAX_ATTEMPTS):
+        reread = retry[mid].get("reread") and ev and ev.status in ("ignored", "failed")
+        if ev and not reread and (ev.status != "failed" or (ev.attempts or 1) >= MAX_ATTEMPTS):
             retry.pop(mid)          # handled since, or out of attempts
             continue
         try:
@@ -168,6 +194,10 @@ def _process_retries(db: Session, user: User, client, retry: dict, now: datetime
             log.warning("gmail message %s still unavailable (%s fetch errors): %s",
                         mid, retry[mid]["fetch_errors"], exc)
             continue
+        if reread:                  # open the finished event again, for one fresh set of attempts
+            ev.status, ev.attempts = "failed", 0
+            db.flush()
+            retry[mid].pop("reread")
         r = _ingest_raw(db, user, raw, stats)
         if r is None or r.get("status") != "failed":
             retry.pop(mid)
@@ -227,7 +257,9 @@ def _sync_locked(db: Session, user: User, client, now: datetime, deadline: float
     retry = dict(state.get(db, user.id, RETRY_KEY).get("ids", {}))
     stats = {"seen": 0, "created": 0, "skipped_other_senders": 0, "gone": 0, "failed": 0, "retried": 0,
              "newest": None}
+    _queue_rereads(db, user.id, retry)
     known: set = set()
+    unread = state.get(db, user.id, UNREAD_BANKS_KEY)
     done: set = set()     # ids already tried this tick: never tried twice in one tick
 
     def fold_stats():
@@ -241,6 +273,7 @@ def _sync_locked(db: Session, user: User, client, now: datetime, deadline: float
     def save_progress():
         state.put(db, user.id, RUN_KEY, run if run.get("mode") else {})
         state.put(db, user.id, RETRY_KEY, {"ids": retry})
+        state.put(db, user.id, UNREAD_BANKS_KEY, unread)
 
     try:
         if not run.get("mode"):
@@ -268,7 +301,10 @@ def _sync_locked(db: Session, user: User, client, now: datetime, deadline: float
             try:
                 if run["mode"] == "history":   # whole-mailbox history: check the sender before reading the body
                     meta = client.get_message(mid, "metadata")
-                    if not is_allowed(google.sender_address(google.headers_of(meta).get("from", ""))):
+                    sender = google.sender_address(google.headers_of(meta).get("from", ""))
+                    if not is_allowed(sender):
+                        if domain := unread_bank(sender):
+                            unread[domain] = unread.get(domain, 0) + 1
                         stats["skipped_other_senders"] += 1
                         run["pending"].pop(0)
                         continue

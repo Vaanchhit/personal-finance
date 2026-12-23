@@ -7,10 +7,11 @@ Stages run in priority order; the first stage that returns a result wins.
   4. merchant mapping     (merchant master patterns)
   5. receipt matching     (a ride receipt was reconciled to this debit)
   6. order matching       (a shop's order email was reconciled to this debit)
-  7. known people         (known person or contact → linked, but the *type* stays a question)
-  8. name keywords        ('… PAV BHAJI' sells food; always confirmed once)
-  9. maybe a person       (looks like someone's name; asked)
- 10. token model          (tiny vote over confirmed history; always reviewed)
+  7. trial charge         (exactly ₹1 to a company)
+  8. known people         (known person or contact → linked, but the *type* stays a question)
+  9. name keywords        ('… PAV BHAJI' sells food; always confirmed once)
+ 10. maybe a person       (looks like someone's name; asked)
+ 11. token model          (tiny vote over confirmed history; always reviewed)
 There is deliberately no LLM stage: an unclear transaction goes to review, where
 suggest.py ranks the likely answers.
 
@@ -19,6 +20,7 @@ here overwrites raw_description, and manual classifications are never touched.""
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -28,7 +30,7 @@ from ..models import (Account, ClassificationRule, Merchant, Order, Person, Pers
                       TransactionMatch)
 from ..people.names import best_match
 from . import learn
-from .catalogue import ALL_KEYWORDS, FIXED_CATEGORIES, NAME_KEYWORDS, PERSONAL_VPA_HANDLES, SALARY_HINTS
+from .catalogue import ALL_KEYWORDS, FIXED_CATEGORIES, NAME_KEYWORDS, PERSONAL_VPA_HANDLES, SALARY_HINT, shop_in
 
 
 @dataclass
@@ -64,7 +66,12 @@ _BUSINESS_WORDS = {"pvt", "ltd", "limited", "private", "india", "services", "ser
                    "enterprises", "enterprise", "traders", "trading", "upi", "pay", "payments", "technologies",
                    "technology", "digital", "foods", "food", "restaurant", "cafe", "hotel", "bank", "retail",
                    "solutions", "medical", "pharmacy", "agency", "agencies", "company", "co", "corp", "llp",
-                   "international", "industries", "shop", "center", "centre", "bazaar", "kitchen", "general"}
+                   "international", "industries", "shop", "center", "centre", "bazaar", "kitchen", "general",
+                   # payment companies: 'NPCI BHIM' is two plain words but nobody's name
+                   "npci", "razorpay", "rzpx", "phonepe", "paytm", "gpay", "cashfree", "payu", "billdesk", "instamojo"}
+
+TRIAL_AMOUNT = 1            # ₹: what brands charge to start a trial or check a payment method
+APP_CASHBACK_MAX = 500      # ₹: above this a credit from a payment app is asked about
 
 
 def _looks_like_person(name: str | None) -> bool:
@@ -118,7 +125,7 @@ def stage_system(db: Session, t: Transaction) -> Result | None:
             "payment received" in hay or "thank you for your payment" in hay):
         return Result("system", 0.95, ["Payment received on credit card: settles a liability"],
                       "Transfers", "Card bill", "card_bill_payment", "liability_movement", "self")
-    if t.direction == "credit" and any(h in hay for h in SALARY_HINTS):
+    if t.direction == "credit" and SALARY_HINT.search(hay):
         return Result("system", 0.93, ["Credit description mentions salary/payroll"],
                       "Income", "Salary", "income", "income", "unknown")
     if t.direction == "credit" and ("int.pd" in hay or " int pd " in hay or "interest credited" in hay):
@@ -126,6 +133,11 @@ def stage_system(db: Session, t: Transaction) -> Result | None:
     if t.direction == "credit" and ("cashback" in hay or "cash back" in hay):
         return Result("system", 0.95, ["The bank text says cashback"], "Income", "Cashback", "cashback", "income",
                       "merchant")
+    # NPCI runs BHIM and pays its rewards. 'BHIM' alone is also a first name, so it is not enough.
+    if (t.direction == "credit" and t.amount <= APP_CASHBACK_MAX
+            and "npci" in re.findall(r"[a-z]+", (t.counterparty_name or "").lower())):
+        return Result("system", 0.92, ["Small credit from NPCI, which pays BHIM app rewards"], "Income", "Cashback",
+                      "cashback", "income", "merchant")
     return None
 
 
@@ -147,26 +159,48 @@ def stage_learned(db: Session, t: Transaction) -> Result | None:
                   prior.counterparty_type, prior.merchant_id, prior.person_id)
 
 
+_UPI_HANDLE = re.compile(r"@[a-z0-9.\-]+", re.I)      # '@airtel' in a UPI ID is the payment app, not the shop
+
+
+def _money_back(db: Session, t: Transaction, m: Merchant, conf: float, reasons: list[str]) -> Result:
+    """Money in from a shop: a refund when the bank says so or it equals an
+    earlier payment there. Otherwise it may be cashback, so it is asked."""
+    if re.search(r"\b(?:refund\w*|revers\w+)\b", t.raw_description, re.I):
+        why = "The bank text says refund"
+    elif bought := db.scalar(select(Transaction).where(
+            Transaction.user_id == t.user_id, Transaction.merchant_id == m.id, Transaction.direction == "debit",
+            Transaction.status == "success", Transaction.amount == t.amount,
+            Transaction.transaction_date.between(t.transaction_date - timedelta(days=60), t.transaction_date))
+            .order_by(Transaction.transaction_date.desc()).limit(1)):
+        why = f"Same amount as your payment to {m.name} on {bought.transaction_date:%d %b}"
+    else:
+        return Result("merchant", 0.6, reasons + ["Money in from a shop can be a refund or cashback"], m.category,
+                      m.subcategory, None, None, "merchant", m.id, force_review=True,
+                      review_prompt=f"{inr(t.amount)} from {m.name}. Refund or cashback?")
+    return Result("merchant", conf, reasons + [f"{why}: a refund that reduces spend"], m.category, m.subcategory,
+                  "refund", "expense_reduction", "merchant", m.id)
+
+
 def stage_merchant(db: Session, t: Transaction) -> Result | None:
     merchants = db.scalars(select(Merchant).where(
         (Merchant.user_id == t.user_id) | (Merchant.user_id.is_(None)))).all()
     # user merchants first, then longer patterns first (more specific)
     candidates = sorted(((m, p) for m in merchants for p in m.patterns),
                         key=lambda mp: (mp[0].user_id is None, -len(mp[1])))
-    primary = f" {t.counterparty_identifier or ''} {t.counterparty_name or ''} ".lower()
-    for scope, hay, conf in ((primary, primary, 0.95), (None, _haystack(t), 0.88)):
+    ident = _UPI_HANDLE.sub(" ", t.counterparty_identifier or "")
+    upi_id = "" if _is_personal_vpa(t.counterparty_identifier) or ident == t.counterparty_identifier else ident
+    primary = f"{ident} {t.counterparty_name or ''}"
+    for scope, hay, conf in ((True, primary, 0.95), (False, _UPI_HANDLE.sub(" ", t.raw_description), 0.88)):
         for m, pattern in candidates:
-            if pattern.lower() in hay:
-                is_refund = t.direction == "credit"
-                tx_type = "refund" if is_refund and m.category not in ("Investments", "Transfers") else None
-                tx_type = tx_type or _merchant_type(m)
-                treatment = "expense_reduction" if tx_type == "refund" else _merchant_treatment(m)
+            own = m.user_id is not None
+            if shop_in(pattern, hay, own) or (scope and upi_id and shop_in(pattern, upi_id, own, joined=True)):
                 where = "recipient" if scope else "bank description"
                 reasons = [f"Merchant pattern '{pattern}' found in {where} → {m.name}"]
-                if tx_type == "refund":
-                    reasons.append("Credit from a merchant: treated as a refund that reduces spend")
-                return Result("merchant", conf, reasons, m.category, m.subcategory, tx_type, treatment,
-                              "merchant", m.id)
+                card_bill = m.category == "Transfers" and t.account and t.account.account_type == "credit_card"
+                if t.direction == "credit" and m.category != "Investments" and not card_bill:
+                    return _money_back(db, t, m, conf, reasons)
+                return Result("merchant", conf, reasons, m.category, m.subcategory, _merchant_type(m),
+                              _merchant_treatment(m), "merchant", m.id)
     return None
 
 
@@ -216,6 +250,16 @@ def stage_order(db: Session, t: Transaction) -> Result | None:
                                     f"{order.order_ref} ({inr(order.total)})?")
     return Result("order", order.match_confidence or 0.9, reasons, category, sub, "purchase", "expense", "merchant",
                   merchant.id if merchant else None)
+
+
+def stage_trial(db: Session, t: Transaction) -> Result | None:
+    """Exactly ₹1 to a company that no shop, receipt or order explains."""
+    if t.direction != "debit" or t.amount != TRIAL_AMOUNT or t.person_id or learn.vector(t).kind != "business":
+        return None
+    if _is_personal_vpa(t.counterparty_identifier):
+        return None
+    return Result("system", 0.9, ["Brands charge ₹1 to start a trial or check a payment method"],
+                  "Subscriptions", "Trials", "purchase", "expense", "merchant")
 
 
 def _people_prompt(t: Transaction, who: str) -> str:
@@ -321,7 +365,8 @@ def stage_model(db: Session, t: Transaction) -> Result | None:
                   "expense" if t.direction == "debit" else None)
 
 
-STAGES = [stage_rules, stage_system, stage_learned, stage_merchant, stage_receipt, stage_order, stage_known_people,
+STAGES = [stage_rules, stage_system, stage_learned, stage_merchant, stage_receipt, stage_order, stage_trial,
+          stage_known_people,
           stage_keywords, stage_maybe_person, stage_model]
 
 

@@ -1,16 +1,18 @@
 """Category taxonomy and the global merchant master. Users extend it with
 their own merchants and rules; these are only starting points."""
 
+import re
+
 CATEGORIES: dict[str, list[str]] = {
     "Food": ["Food delivery", "Restaurants", "Groceries", "Cafe"],
     "Transport": ["Ride-hailing", "Auto", "Metro", "Fuel", "Parking"],
     "Shopping": ["Online shopping", "Clothing", "Electronics"],
     "Bills & Utilities": ["Mobile", "Internet", "Electricity", "Gas"],
-    "Subscriptions": ["Streaming", "Music", "Software", "Cloud storage"],
+    "Subscriptions": ["Streaming", "Music", "Software", "Cloud storage", "Trials"],
     "Housing": ["Rent", "Maintenance"],
     "Health": ["Pharmacy", "Doctor", "Fitness"],
     "Entertainment": ["Movies", "Events", "Poker"],
-    "Travel": ["Trains", "Flights", "Hotels"],
+    "Travel": ["Trains", "Flights", "Buses", "Hotels"],
     "Personal care": ["Salon", "Beauty"],
     "Education": ["Courses", "Books"],
     "Transfers": ["Own account", "Card bill", "Cash withdrawal", "People"],
@@ -55,16 +57,18 @@ MERCHANTS: list[tuple] = [
     ("Jio", "Bills & Utilities", "Mobile", ["jio", "reliance jio"], "bill", "expense", True),
     ("ACT Fibernet", "Bills & Utilities", "Internet", ["act fibernet", "atria convergence"], "bill", "expense", True),
     ("BESCOM", "Bills & Utilities", "Electricity", ["bescom", "tata power", "adani electricity", "msedcl"], "bill", "expense", False),
-    ("Apollo Pharmacy", "Health", "Pharmacy", ["apollo pharmacy", "apollo"], "purchase", "expense", False),
+    ("Apollo Pharmacy", "Health", "Pharmacy", ["apollo pharmacy", "apollopharmacy", "apollo 247"], "purchase", "expense", False),
     ("Cult.fit", "Health", "Fitness", ["cult.fit", "curefit", "cultfit"], "subscription", "expense", True),
     ("BookMyShow", "Entertainment", "Movies", ["bookmyshow", "bigtree"], "purchase", "expense", False),
     ("PVR INOX", "Entertainment", "Movies", ["pvr", "inox"], "purchase", "expense", False),
     ("IRCTC", "Travel", "Trains", ["irctc"], "purchase", "expense", False),
+    ("AbhiBus", "Travel", "Buses", ["abhibus"], "purchase", "expense", False),
+    ("redBus", "Travel", "Buses", ["redbus"], "purchase", "expense", False),
     ("MakeMyTrip", "Travel", "Flights", ["makemytrip", "goibibo"], "purchase", "expense", False),
     ("Zerodha", "Investments", "Stocks", ["zerodha"], "investment", "asset_movement", False),
     ("Groww", "Investments", "Mutual funds", ["groww", "nextbillion"], "investment", "asset_movement", False),
     ("Mutual fund SIP", "Investments", "Mutual funds", ["iccl", "bse star", "nse clearing", "mutual fund", " sip "], "investment", "asset_movement", False),
-    ("CRED", "Transfers", "Card bill", ["cred.club", "cred club", "dreamplug", "@axisb cred"], "card_bill_payment", "liability_movement", False),
+    ("CRED", "Transfers", "Card bill", ["cred.club", "cred club", "dreamplug"], "card_bill_payment", "liability_movement", False),
     ("Credit card bill", "Transfers", "Card bill", ["credit card payment", "cc payment", "billdesk card", "card bill"], "card_bill_payment", "liability_movement", False),
 ]
 
@@ -72,7 +76,18 @@ MERCHANTS: list[tuple] = [
 PERSONAL_VPA_HANDLES = ("@okaxis", "@okhdfcbank", "@okicici", "@oksbi", "@ybl", "@ibl", "@axl",
                         "@paytm", "@upi", "@apl", "@yapl", "@naviaxis", "@pthdfc", "@ptsbi", "@ptyes")
 
-SALARY_HINTS = ("salary", "sal cr", "payroll", "neft cr-")
+# Said by the bank text itself. A bank transfer (NEFT) alone is not salary: family can send one too.
+SALARY_HINT = re.compile(r"\b(?:salary|sal cr|payroll)\b", re.I)
+
+
+def shop_in(pattern: str, text: str, own: bool = False, joined: bool = False) -> bool:
+    """Is this shop named in the text? Matches whole words, so 'uber' is not
+    found in 'Huberts'. Longer names and names run together in a UPI ID
+    ('zeptonow') may go on, and so may text you typed for your own shop."""
+    p = pattern.lower().strip()
+    more = own or len(p) >= 6 or (joined and len(p) >= 4)
+    return bool(p) and re.search(r"(?<![a-z0-9])" + re.escape(p) + ("" if more else r"(?![a-z])"),
+                                 text.lower()) is not None
 
 # Words in a payee's name that say what the business sells, for the thousands of
 # local shops no merchant list covers. Whole words only.

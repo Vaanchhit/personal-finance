@@ -20,6 +20,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..ingestion.parsers.base import EmailMessage
 from ..ingestion.pipeline import ingest_email
+from ..ingestion.senders import KNOWN_BANKS, is_bank
 from ..intelligence import analytics as A
 from ..intelligence import insights as I
 from ..models import (Account, CashEntry, ClassificationRule, EmailEvent, Mandate, Merchant, Order, Person,
@@ -28,7 +29,9 @@ from ..models import (Account, CashEntry, ClassificationRule, EmailEvent, Mandat
 from ..people.contacts import import_contacts, parse_file
 from ..processing.ledger import add_manual, recheck, recheck_if_upgraded
 from ..purchases.service import serialize as order_dict
+from ..sync import state
 from ..sync.cron import run_jobs as run_background_jobs
+from ..sync.gmail_sync import UNREAD_BANKS_KEY
 from . import serialize as S
 from .deps import current_user
 from ..clock import now_local, to_local, today_local
@@ -824,6 +827,21 @@ def ingest_raw(body: RawEmail, db: Session = Depends(get_db), user: User = Depen
     return ingest_email(db, user.id, msg, provider="manual")
 
 
+@router.get("/emails/skipped")
+def skipped_emails(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Bank emails of the last 60 days that added nothing, and any that could
+    not be read, so a missed payment can be spotted."""
+    rows = db.scalars(select(EmailEvent).where(
+        EmailEvent.user_id == user.id, EmailEvent.status.in_(("ignored", "failed")),
+        EmailEvent.received_at >= now_local() - timedelta(days=60)).order_by(EmailEvent.received_at.desc())
+        .limit(500)).all()
+    return [{"id": str(e.id), "sender": e.sender, "subject": e.subject, "received_at": S.iso(e.received_at),
+             "unread": e.status == "failed",
+             "reason": "Ledger couldn’t read it" if e.status == "failed" else e.error or "Not a payment",
+             "gmail_id": e.message_id if e.provider == "gmail" else None}
+            for e in rows if e.status == "failed" or is_bank(e.sender or "")][:50]
+
+
 # ----------------------------------------------------------------- settings
 
 @router.get("/settings")
@@ -833,8 +851,6 @@ def settings(db: Session = Depends(get_db), user: User = Depends(current_user)):
                        .order_by(ClassificationRule.created_at.desc())).all()
     events = db.execute(select(EmailEvent.status, func.count()).where(EmailEvent.user_id == user.id)
                         .group_by(EmailEvent.status)).all()
-    failed = db.scalars(select(EmailEvent).where(EmailEvent.user_id == user.id, EmailEvent.status == "failed")
-                        .order_by(EmailEvent.created_at.desc()).limit(15)).all()
     return {
         "accounts": [{"id": str(a.id), "name": a.name, "institution": a.institution, "type": a.account_type,
                       "mask": a.mask, "identifiers": a.identifiers} for a in
@@ -848,8 +864,7 @@ def settings(db: Session = Depends(get_db), user: User = Depends(current_user)):
         "ingestion": {"events": {k: v for k, v in events}, "receipts": db.scalar(
             select(func.count()).select_from(Receipt).where(Receipt.user_id == user.id)),
             "orders": db.scalar(select(func.count()).select_from(Order).where(Order.user_id == user.id)),
-            "recent_failures": [{"sender": e.sender, "subject": e.subject, "error": e.error, "kind": e.message_kind,
-                                 "received_at": S.iso(e.received_at)} for e in failed]},
+            "banks": KNOWN_BANKS, "unread_banks": sorted(state.get(db, user.id, UNREAD_BANKS_KEY))},
         "config": {"review_confidence_threshold": s.review_confidence_threshold,
                    "receipt_amount_tolerance": s.receipt_amount_tolerance,
                    "receipt_time_window_minutes": s.receipt_time_window_minutes,

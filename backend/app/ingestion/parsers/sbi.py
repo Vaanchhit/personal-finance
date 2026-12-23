@@ -3,7 +3,7 @@ import re
 
 from .base import EmailMessage, ParsedTransaction, clean, hints_for, parse_date, to_amount
 
-SENDERS = ("sbi.co.in", "alerts.sbi.co.in")
+SENDERS = ("sbi.co.in", "alerts.sbi.co.in", "sbi.bank.in")
 
 UPI_DEBIT = re.compile(r"A/C X(\d{3,4}) debited by (?:Rs\.?)?\s?([\d,]+(?:\.\d+)?) on date (\w+) "
                        r"trf to (.+?) Ref ?no\.? (\d+)", re.I)

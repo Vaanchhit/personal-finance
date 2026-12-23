@@ -3,7 +3,7 @@ import re
 
 from .base import AMOUNT, EmailMessage, ParsedTransaction, clean, hints_for, parse_date, to_amount
 
-SENDERS = ("axisbank.com",)
+SENDERS = ("axisbank.com", "axis.bank.in")
 
 UPI = re.compile(AMOUNT + r" (debited|credited) A/c no\. XX(\d{3,4}) (\d{2}-\d{2}-\d{2,4}),? "
                  r"(\d{2}:\d{2}:\d{2}) UPI/(P2[MA])/(\d+)/([^/\n]+?)(?:/|$| Not you)", re.I)

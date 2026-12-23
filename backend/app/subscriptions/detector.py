@@ -10,6 +10,7 @@ from statistics import median
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..classification.catalogue import shop_in
 from ..models import Mandate, Merchant, Subscription, Transaction
 from ..clock import now_local
 
@@ -111,6 +112,6 @@ def link_mandate_merchant(db: Session, mandate: Mandate) -> None:
     rows = db.scalars(select(Merchant).where((Merchant.user_id == mandate.user_id) | (Merchant.user_id.is_(None)))
                       .order_by(Merchant.user_id.is_(None), Merchant.name)).all()
     for m in rows:
-        if any(p.lower().strip() in payee for p in m.patterns) or m.name.lower() in payee:
+        if any(shop_in(p, payee, m.user_id is not None) for p in m.patterns) or m.name.lower() in payee:
             mandate.merchant_id = m.id
             return

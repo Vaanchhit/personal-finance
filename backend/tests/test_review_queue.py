@@ -182,3 +182,21 @@ def test_upgrade_rechecks_waiting_items_once_and_keeps_answers(client, pay, db, 
     assert client.post("/api/review/recheck").json() == {"cleared": 0} and recheck_if_upgraded(db, user.id) == 0
     assert client.get(f"/api/transactions/{mine}").json()["subcategory"] == "Poker"
     assert not client.get(f"/api/transactions/{old}").json()["needs_review"]
+
+
+def test_npci_credit_is_cashback_but_a_person_called_bhim_is_not(client, pay):
+    t = client.get(f"/api/transactions/{pay('NPCI BHIM', 5, credit=True)}").json()
+    assert (t["subcategory"], t["accounting_treatment"], t["needs_review"]) == ("Cashback", "income", False)
+    assert "cashback" not in ids(client, pay("BHIM RAO", 5, credit=True))
+    assert ids(client, pay("NPCI BHIM", 5000, credit=True)), "a large credit must be asked"
+
+
+def test_one_rupee_to_a_company_is_a_trial(client, pay):
+    t = client.get(f"/api/transactions/{pay('RZPX Private Limited', 1)}").json()
+    assert (t["category"], t["subcategory"], t["needs_review"]) == ("Subscriptions", "Trials", False)
+    # a known shop keeps its own category; a normal amount and a person are still asked
+    assert client.get(f"/api/transactions/{pay('SWIGGY', 1)}").json()["subcategory"] == "Food delivery"
+    assert "trial" not in ids(client, pay("RZPX Private Limited", 300))
+    person = pay("DEV MEHTA", 1)
+    assert ids(client, person)[0] == "trial" and not {"rapido", "uber"} & set(ids(client, person))
+    assert tap(client, person, "trial")["transaction"]["subcategory"] == "Trials"

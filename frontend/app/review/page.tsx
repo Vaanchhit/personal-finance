@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
 import { PageHead } from "@/components/ui";
 import { TxnDrawer } from "@/components/Transactions";
 import ReviewQueue from "@/components/ReviewQueue";
@@ -13,6 +14,7 @@ export default function Review() {
     <>
       <PageHead title="Review" sub="Tap what each payment was. Your answers move the likeliest button to the front next time." />
       <ReviewQueue items={data} error={error} onReload={changed} onMore={setOpen} />
+      <p className="sub" style={{ marginTop: 16 }}>Is a payment missing? <Link className="link" href="/settings#skipped">See skipped bank emails</Link></p>
       <TxnDrawer id={open} edit onClose={() => setOpen(null)} onChanged={changed} />
     </>
   );

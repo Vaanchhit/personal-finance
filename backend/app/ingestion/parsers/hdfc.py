@@ -3,7 +3,7 @@ import re
 
 from .base import AMOUNT, EmailMessage, ParsedTransaction, clean, hints_for, parse_date, to_amount
 
-SENDERS = ("hdfcbank.net", "hdfcbank.com")
+SENDERS = ("hdfcbank.net", "hdfcbank.com", "hdfcbank.bank.in", "hdfc.bank.in")
 
 UPI_DEBIT = re.compile(
     AMOUNT + r" has been debited from (?:account|a/c) \**(\d{3,4}) to VPA (\S+)\s+(.*?) on "

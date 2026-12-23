@@ -288,3 +288,27 @@ def test_transient_error_keeps_backlog(db, user, connected):
     r2 = sync_user(db, user, client=fake, now=NOW)
     assert r2["complete"] and r2["created"] == 1
     assert db.query(Transaction).count() == 2
+
+
+def test_bank_mail_skipped_by_an_older_parser_is_read_again_once(db, user, connected):
+    from app.sync import state
+    from app.sync.gmail_sync import PARSER_KEY
+    connected.history_id = "500"
+    state.put(db, user.id, PARSER_KEY, {"version": 1})
+    for mid, sender in (("old", "no-reply@kotak.com"), ("notice", "no-reply@kotak.com"), ("shop", "x@swiggy.in")):
+        db.add(EmailEvent(user_id=user.id, provider="gmail", message_id=mid, sender=sender, status="ignored",
+                          message_kind="ignored"))
+    db.commit()
+    paid = ("You have successfully made a UPI payment of INR 493.00 towards Blinkit through the Kotak811 App. More "
+            "details below. UPI ID: blinkit.payu@hdfcbank Date: 03-Dec-26 UPI Reference Number: 100000000010 Have "
+            "concerns? Visit https://kapps.kotak.com/FraudPreLogin")
+    fake = FakeGmail([gmail_msg("old", "no-reply@kotak.com", paid), gmail_msg("notice", "no-reply@kotak.com", "Hello"),
+                      gmail_msg("shop", "x@swiggy.in", "Offers")])
+    r = sync_user(db, user, client=fake, now=NOW)
+    assert r["status"] == "ok" and r["created"] == 1 and r["retry_queue"] == 0
+    t = db.query(Transaction).one()
+    assert (t.amount, t.subcategory, t.transaction_date.day) == (493, "Groceries", 3)
+    assert {i for i, _ in fake.fetched} == {"old", "notice"}
+    assert db.query(EmailEvent).filter_by(message_id="notice").one().status == "ignored"
+    fake.fetched.clear()
+    assert sync_user(db, user, client=fake, now=NOW)["created"] == 0 and fake.fetched == []

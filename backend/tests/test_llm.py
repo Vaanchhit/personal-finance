@@ -10,7 +10,7 @@ from app.llm.redact import redact, template_key
 from app.models import EmailEvent, LearnedTemplate, LlmCall, Transaction
 
 NOW = datetime(2026, 12, 15, 10, 0)
-NEW_FORMAT = ("Dear ASHA MEHTA,\nA sum of INR 1,250.50 was charged to your card 4111 2222 3333 4444 at BLUE TOKAI "
+NEW_FORMAT = ("Dear ASHA MEHTA,\nA sum of INR 1,250.50 was booked on your card 4111 2222 3333 4444 at BLUE TOKAI "
               "COFFEE on 15-12-2026. Ref 778899001122. Call 1800 266 2666 or 9876543210 for help. "
               "Avl bal INR 20,000.00")
 GOOD = {"is_transaction": True, "amount": 1250.50, "direction": "debit", "status": "success",

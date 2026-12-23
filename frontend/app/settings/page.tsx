@@ -1,9 +1,38 @@
 "use client";
 import { Fragment, useEffect, useState } from "react";
+import Link from "next/link";
 import { Card, Loading, More, PageHead } from "@/components/ui";
 import { api, fmtDate, humanize, useApi } from "@/lib/api";
 
 const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "never");
+
+/** Bank emails that added no payment, so a missed one can be spotted. */
+function Skipped({ ingestion }: { ingestion: any }) {
+  const { data, error } = useApi<any[]>("/emails/skipped");
+  const [open, setOpen] = useState(false);
+  useEffect(() => { if (window.location.hash === "#skipped") setOpen(true); }, []);
+  useEffect(() => { if (open && data && window.location.hash === "#skipped") document.getElementById("skipped")?.scrollIntoView(); }, [open, data]);
+  const unread = data?.filter((e) => e.unread).length ?? 0;
+  return (
+    <>
+      {ingestion.unread_banks.length > 0 && <div className="prompt">Ledger saw emails from {ingestion.unread_banks.join(", ")} but doesn’t read them yet. Add those payments yourself for now.</div>}
+      <div id="skipped"><More open={open} title={`Skipped bank emails${data ? ` (${data.length})` : ""}${unread ? `, ${unread} couldn’t be read` : ""}`}>
+        <p className="sub" style={{ margin: "0 0 12px" }}>Bank emails from the last 60 days that added no payment. If one of these was a payment, add it yourself.</p>
+        {!data ? <Loading error={error} /> : data.length === 0 ? <div className="muted">Nothing was skipped.</div> :
+          <ul className="lines">{data.map((e) => <li key={e.id}>
+            <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{e.subject ?? (e.unread ? "No subject" : "Subject not kept")}
+              <span className="muted" style={{ display: "block" }}>{e.unread ? <b>{e.reason}</b> : e.reason}. {e.sender}, {fmtDate(e.received_at, true)}</span></span>
+            {e.gmail_id && <a className="btn small" style={{ flexShrink: 0 }} href={`https://mail.google.com/mail/u/0/#all/${e.gmail_id}`} target="_blank" rel="noreferrer"
+              aria-label={`Open in Gmail: ${e.subject ?? e.reason}`}>Open</a>}</li>)}</ul>}
+        <div style={{ marginTop: 14 }}><Link className="btn" href="/transactions?add=1">Add a payment</Link></div>
+      </More></div>
+      <More title="Banks Ledger reads">
+        <p style={{ margin: 0 }}><b>{ingestion.banks.join(", ")}</b>: read automatically.</p>
+        <p style={{ margin: "8px 0 0" }}><b>Yes Bank and any other bank that emails from an address ending in .bank.in</b>: read too, and you confirm each payment.</p>
+      </More>
+    </>
+  );
+}
 
 export default function Settings() {
   const { data, error, reload } = useApi<any>("/settings");
@@ -43,6 +72,7 @@ export default function Settings() {
       {banner && <div className={banner.startsWith("Gmail connected") ? "prompt" : "error"} style={{ marginBottom: 16 }}>{banner}</div>}
       <div className="page">
         {!integ.data ? <Loading error={integ.error} /> : <Connections d={integ.data} reload={integ.reload} />}
+        <Skipped ingestion={data.ingestion} />
         <Card title="Your accounts">
           <p className="sub" style={{ margin: "0 0 12px" }}>Add your own UPI IDs so moving money between your accounts isn’t counted as spending.</p>
           <div className="stack">{data.accounts.map((a: any) => <label key={a.id} className="field">{a.name} ({humanize(a.type).toLowerCase()})
@@ -85,9 +115,6 @@ export default function Settings() {
             <button className="btn" style={{ marginTop: 14 }} onClick={jobs}>Match everything again</button>
             {sync && <div className="sub" role="status">{sync}</div>}
           </More>
-          {data.ingestion.recent_failures.length > 0 && <More title={`Emails that couldn’t be read (${data.ingestion.recent_failures.length})`}>
-            <ul className="lines">{data.ingestion.recent_failures.map((f: any, i: number) => <li key={i} style={{ display: "block" }}>
-              {f.subject ?? "No subject"}<div className="muted">{f.sender}, {fmtDate(f.received_at, true)}. {f.error}</div></li>)}</ul></More>}
           <More title="Test an email">
             <div className="stack">
               <label className="field">Sender<input className="input" type="email" autoComplete="off" placeholder="alerts@hdfcbank.net…" value={email.sender} onChange={(e) => setEmail({ ...email, sender: e.target.value })} /></label>

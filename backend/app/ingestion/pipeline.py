@@ -30,9 +30,10 @@ from ..models import EmailEvent, Mandate, Receipt
 from ..processing.ledger import ingest_parsed
 from ..purchases.service import record_order
 from ..subscriptions.detector import link_mandate_merchant
-from .parsers import BANK_PARSERS, classify_message, generic, mandates, orders, receipts
+from .parsers import BANK_PARSERS, SKIP_OTP, classify, generic, mandates, orders, receipts
 from .parsers.base import EmailMessage
 from .parsers.orders.base import html_to_text
+from .senders import is_bank
 
 log = logging.getLogger(__name__)
 
@@ -120,12 +121,14 @@ def ingest_email(db: Session, user_id, msg: EmailMessage, provider: str = "gmail
     twin = db.scalar(select(EmailEvent).where(
         EmailEvent.user_id == user_id, EmailEvent.body_sha256 == body_sha, EmailEvent.sender == msg.sender,
         EmailEvent.status.in_(("parsed", "duplicate"))).limit(1))
-    kind = classify_message(msg)
+    kind, skipped = classify(msg)
     if not ev:
         ev = EmailEvent(user_id=user_id, provider=provider, message_id=msg.message_id)
         db.add(ev)
     ev.sender, ev.received_at, ev.message_kind = msg.sender, msg.received_at, kind
-    ev.subject = msg.subject[:200] if kind != "ignored" else None   # subjects of ignored mail are not kept
+    # skipped mail: keep the subject only for banks, so you can see what was left out; never of a one-time code
+    keep_subject = kind != "ignored" or (is_bank(msg.sender) and skipped != SKIP_OTP)
+    ev.subject = msg.subject[:200] if keep_subject else None
     ev.body_sha256, ev.attempts, ev.status, ev.error, ev.parser = body_sha, attempts, "received", None, None
     if twin:   # the same email already arrived through another route (Gmail and forwarding)
         ev.status, ev.parser = "duplicate", twin.parser
@@ -143,7 +146,7 @@ def ingest_email(db: Session, user_id, msg: EmailMessage, provider: str = "gmail
     result: dict = {"message_id": msg.message_id, "kind": kind}
     try:
         if kind == "ignored":
-            ev.status = "ignored"
+            ev.status, ev.error = "ignored", skipped
         elif kind == "receipt":
             r = receipts.parse(msg)
             if not r:

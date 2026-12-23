@@ -122,3 +122,40 @@ def test_external_client_endpoints(db, user):
     assert c.post("/api/sync/gmail/known", json={"message_ids": ["a", "b", "c"]}).json()["new"] == ["c"]
     assert c.post("/api/sync/gmail/claude-parsed", json=payload).status_code in (404, 405)
     assert c.post("/api/sync/whatsapp/poll").status_code in (404, 405)
+
+
+K811_PAID = ("Dear customer, You have successfully made a UPI payment of INR 2160.00 towards ABHIBUS through the Kotak811 "
+             "App. More details below. UPI ID: abhibus1@hdfcbank Date: 15-Dec-26 UPI Reference Number: 100000000009 Have "
+             "concerns regarding this payment? Visit https://kapps.kotak.com/FraudPreLogin or call us at 1800 4100 to "
+             "report. Digitally yours, Kotak811")
+
+
+def test_kotak811_app_payment_is_recorded_once(db, user):
+    from app.ingestion.pipeline import ingest_email
+    mail = m(K811_PAID, "no-reply@kotak.com", "Payment of INR 2160.00 successful")
+    assert classify_message(mail) == "bank_alert"
+    ingest_email(db, user.id, mail)
+    t = db.query(Transaction).one()
+    assert (t.amount, t.direction, t.counterparty_identifier, t.transaction_date) == \
+        (2160, "debit", "abhibus1@hdfcbank", NOW)
+    assert (t.category, t.subcategory, t.needs_review) == ("Travel", "Buses", False)
+    # the ordinary bank alert for the same payment: same reference, not counted again,
+    # and later alerts give the account its number instead of opening a second one
+    alert = UPI_DEBIT.replace("240.00", "2160.00").replace("100000000001", "100000000009")
+    r = ingest_email(db, user.id, EmailMessage("y", "bankalerts@kotak.bank.in", "Alert", alert, NOW))
+    assert r["status"] == "duplicate" and db.query(Transaction).count() == 1
+    assert db.query(Account).filter_by(institution="kotak").one().mask == "1234"
+
+
+def test_gateway_upi_id_is_a_business(db, user):
+    from app.classification.learn import vector
+    from app.ingestion.pipeline import ingest_email
+    ingest_email(db, user.id, m(K811_PAID.replace("ABHIBUS", "zebra").replace("abhibus1@", "zebra02.payu@"),
+                                "no-reply@kotak.com"))
+    assert vector(db.query(Transaction).one()).kind == "business"
+
+
+def test_kotak811_notices_are_still_ignored():
+    for body in ("New login to your Kotak811 App. Not you? Visit https://kapps.kotak.com/FraudPreLogin",
+                 "Your Jio Prepaid recharge plan will expire today! Plan price: ₹899"):
+        assert classify_message(m(body, "no-reply@kotak.com")) == "ignored"

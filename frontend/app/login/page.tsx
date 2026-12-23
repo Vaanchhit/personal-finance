@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
 import { authEnabled, supabase } from "@/lib/supabase";
 
 export default function Login() {
@@ -47,6 +48,7 @@ export default function Login() {
           {error && <div className="error">{error}</div>}
         </div>
       )}
+      <div className="sub" style={{ marginTop: 14 }}><Link href="/privacy" style={{ textDecoration: "underline" }}>Privacy policy</Link></div>
     </div>
   );
 }

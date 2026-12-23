@@ -4,8 +4,8 @@ import { usePathname, useRouter } from "next/navigation";
 import Sidebar from "./Sidebar";
 import { authEnabled, supabase } from "@/lib/supabase";
 
-/** Every page needs a session when Supabase Auth is configured; /login is the
- *  only public page. In local dev mode (no Supabase env) it renders directly. */
+/** Every page needs a session when Supabase Auth is configured, except
+ *  /login and /privacy. In local dev mode (no Supabase env) it renders directly. */
 export default function AuthGate({ children }: { children: ReactNode }) {
   const path = usePathname();
   const router = useRouter();
@@ -20,10 +20,11 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (state === "out" && path !== "/login") router.replace("/login");
+    if (state === "out" && path !== "/login" && path !== "/privacy") router.replace("/login");
     if (state === "in" && path === "/login" && authEnabled) router.replace("/");
   }, [state, path, router]);
 
+  if (path === "/privacy") return <main className="privacy-main">{children}</main>;
   if (path === "/login") return <main className="login-main">{children}</main>;
   if (state !== "in") return <main className="login-main"><div className="empty">Loading…</div></main>;
   return (

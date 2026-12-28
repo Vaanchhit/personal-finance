@@ -6,7 +6,7 @@ A read-only Gmail grant can technically read the whole mailbox; this list
 a filter, not a security boundary."""
 from datetime import date
 
-from .parsers import axis, hdfc, icici, kotak, sbi
+from .parsers import axis, cash_log, hdfc, icici, kotak, sbi
 from .parsers.orders import ORDER_DOMAINS
 from .parsers.receipts import PROVIDERS
 
@@ -39,6 +39,12 @@ def is_allowed(sender: str) -> bool:
     return any(s.endswith("@" + d) or s.endswith("." + d) for d in domains())
 
 
+def is_wanted(sender: str, subject: str) -> bool:
+    """May this email be opened? Of Muse's emails, only the daily cash log."""
+    return is_allowed(sender) or cash_log.is_cash_log(sender, subject)
+
+
 def gmail_query(after: date | None = None) -> str:
-    q = f"from:({' OR '.join(domains())}) -subject:OTP"
+    cash = f'(from:{cash_log.DOMAIN} subject:"{cash_log.SUBJECT}")'
+    q = f"{{from:({' OR '.join(domains())}) {cash}}} -subject:OTP"
     return f"{q} after:{after:%Y/%m/%d}" if after else q

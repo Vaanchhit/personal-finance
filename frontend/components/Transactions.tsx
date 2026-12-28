@@ -38,7 +38,7 @@ export function TxnList({ items, onOpen }: { items: Txn[]; onOpen: (id: string) 
           <span className="what"><span className="name clip">{t.counterparty}</span>
             <span className={`meta clip ${t.needs_review ? "ask" : ""}`}>{t.needs_review ? "Needs an answer" : t.subcategory ?? t.category ?? humanize(t.transaction_type)}</span></span>
           <span className="end"><span className={`amt ${t.direction === "credit" ? "credit" : ""}`}>{t.direction === "credit" ? "+" : ""}{inr(t.amount, true)}</span>
-            {t.status !== "success" ? <span className="meta">{humanize(t.status)}</span> :
+            {t.status !== "success" ? <span className="meta">{t.status === "superseded" ? "Removed" : humanize(t.status)}</span> :
               !COUNTED.includes(t.accounting_treatment) && <span className="meta">Not spending</span>}</span>
         </button></li>))}</ul>
     </section>))}</>;
@@ -127,7 +127,7 @@ export function TxnDrawer({ id, edit = false, onClose, onChanged }: { id: string
             <More title="Bank details">
               <div className="stack">
                 <dl className="kv">
-                  <dt>Status</dt><dd>{humanize(t.status)}</dd>
+                  <dt>Status</dt><dd>{t.status === "superseded" ? "Removed" : humanize(t.status)}</dd>
                   <dt>Paid to or from</dt><dd>{humanize(t.counterparty_type)}{t.counterparty_identifier && <>, <span className="mono">{t.counterparty_identifier}</span></>}</dd>
                   <dt>Bank reference</dt><dd className="mono">{t.bank_reference ?? "—"}</dd>
                   <dt>Counted as</dt><dd>{humanize(t.accounting_treatment)}</dd>

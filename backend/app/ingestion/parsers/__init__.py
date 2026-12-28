@@ -1,12 +1,12 @@
 """Parser registry. Order matters: bank-specific parsers before the generic fallback."""
 import re
 
-from . import axis, generic, hdfc, icici, kotak, mandates, orders, receipts, sbi
+from . import axis, cash_log, generic, hdfc, icici, kotak, mandates, orders, receipts, sbi
 from .base import BARE_AMOUNT, OTP_PATTERN, EmailMessage, clean, moved_money, without_advice
 
 # Raise this when a bank parser learns a new layout: bank emails that were skipped
 # before are then read once more (gmail_sync._queue_rereads).
-PARSER_VERSION = 3
+PARSER_VERSION = 4
 BANK_PARSERS = [("hdfc", hdfc), ("icici", icici), ("sbi", sbi), ("axis", axis), ("kotak", kotak)]
 
 
@@ -26,6 +26,8 @@ SKIP_OTHER = "Not from a bank, ride or shop"
 def classify(msg: EmailMessage) -> tuple[str, str | None]:
     """(kind, why it was skipped). A payment is looked for first: an email that
     says money moved is never dropped because of another word in it."""
+    if cash_log.matches(msg):
+        return "cash_log", None
     # a known shop: its order mails are orders (even if they mention a delivery OTP); the rest is marketing
     if orders.spec_for(msg):
         return ("order", None) if orders.detect(msg) else ("ignored", SKIP_PROMOTION)

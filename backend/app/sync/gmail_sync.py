@@ -31,7 +31,8 @@ from ..crypto import decrypt
 from ..ingestion.parsers import PARSER_VERSION
 from ..ingestion.parsers.orders import ORDER_DOMAINS
 from ..ingestion.pipeline import MAX_ATTEMPTS, ingest_email, run_post_ingest_jobs
-from ..ingestion.senders import gmail_query, is_allowed, is_bank, unread_bank
+from ..cash import muse
+from ..ingestion.senders import gmail_query, is_bank, is_wanted, unread_bank
 from ..integrations import google
 from ..models import EmailEvent, Integration, User
 from . import gmail_cadence, state
@@ -210,7 +211,7 @@ def _process_retries(db: Session, user: User, client, retry: dict, now: datetime
 def _ingest_raw(db: Session, user: User, raw: dict, stats: dict) -> dict | None:
     """Ingest one fetched message; never raises. None = not from an allowed sender."""
     sender = google.sender_address(google.headers_of(raw).get("from", ""))
-    if not is_allowed(sender):
+    if not is_wanted(sender, google.headers_of(raw).get("subject", "")):
         stats["skipped_other_senders"] += 1
         return None
     msg = google.to_email_message(raw, prefer_html=any(sender.endswith(d) for d in ORDER_DOMAINS))
@@ -259,6 +260,8 @@ def _sync_locked(db: Session, user: User, client, now: datetime, deadline: float
     stats = {"seen": 0, "created": 0, "skipped_other_senders": 0, "gone": 0, "failed": 0, "retried": 0,
              "newest": None}
     _queue_rereads(db, user.id, retry)
+    for mid in muse.take_rereads(db, user.id):      # cash logs that waited for their address to be confirmed
+        retry[mid] = {"fetch_errors": 0, "since": datetime.min.isoformat(), "reread": True}
     known: set = set()
     unread = state.get(db, user.id, UNREAD_BANKS_KEY)
     done: set = set()     # ids already tried this tick: never tried twice in one tick
@@ -303,7 +306,7 @@ def _sync_locked(db: Session, user: User, client, now: datetime, deadline: float
                 if run["mode"] == "history":   # whole-mailbox history: check the sender before reading the body
                     meta = client.get_message(mid, "metadata")
                     sender = google.sender_address(google.headers_of(meta).get("from", ""))
-                    if not is_allowed(sender):
+                    if not is_wanted(sender, google.headers_of(meta).get("subject", "")):
                         if domain := unread_bank(sender):
                             unread[domain] = unread.get(domain, 0) + 1
                         stats["skipped_other_senders"] += 1

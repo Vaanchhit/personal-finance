@@ -9,7 +9,7 @@ export default function Privacy() {
     <article className="card privacy">
       <div className="brand" style={{ padding: "0 0 14px" }}>Ledger<small>Personal finance</small></div>
       <h1>Privacy policy</h1>
-      <p className="sub">Last updated 23 December 2026</p>
+      <p className="sub">Last updated 28 December 2026</p>
 
       <p>Ledger is a personal finance tracker. It turns bank alerts, receipts and shop order emails into a private
         record of your spending. This page explains what it reads, what it keeps and how to remove it.</p>
@@ -20,6 +20,8 @@ export default function Privacy() {
         <li>Google&apos;s read-only permission covers the whole mailbox. Ledger limits itself to a fixed list of banks
           (including any official .bank.in address), shops and ride or delivery services. To find those among new messages it checks message headers, such as the
           sender. It opens the full text only of messages from senders on the list.</li>
+        <li>If you use a Muse assistant (muse.ai) to note cash spending, Ledger also opens its emails whose subject starts
+          with CASH-LOG. Nothing in them is saved until you confirm that the address is yours.</li>
         <li>The access token is encrypted before it is stored.</li>
       </ul>
 
@@ -31,7 +33,7 @@ export default function Privacy() {
         <li>For each processed email: its sender, subject, date and a fingerprint. The full email text is not stored.
           For one-time codes the subject is not stored either. If a sender looks like a bank Ledger does not read, only
           its web domain is noted, so Settings can tell you.</li>
-        <li>Anything you add yourself, such as contacts, notes, cash entries and WhatsApp messages about cash
+        <li>Anything you add yourself, such as contacts, notes, cash entries (including those from Muse) and WhatsApp messages about cash
           spending.</li>
       </ul>
 

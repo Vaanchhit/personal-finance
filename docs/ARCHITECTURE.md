@@ -67,6 +67,7 @@ flowchart LR
 | `backend/app/matching/` | Receipt↔debit and order↔debit reconciliation |
 | `backend/app/people/` | vCard/CSV import, dedupe/merge, fuzzy name similarity |
 | `backend/app/llm/` | Providers (none/gemini/anthropic over httpx), redaction, cache, daily cap, learned templates, typed extractors |
+| `backend/app/cash/muse.py` | Daily cash log emailed as JSON by a Muse assistant (format: `ingestion/parsers/cash_log.py`): address confirmed once, each email replaces its day, doubts go to review |
 | `backend/app/cash/` | WhatsApp conversation (regex first, LLM fallback), Twilio/Meta transports, adaptive check-ins |
 | `frontend/lib/supabase.ts`, `components/AuthGate.tsx` | Session handling; every page except `/login` requires a session when Supabase env vars are set |
 | `frontend/lib/api.ts` | Fetch wrapper adding the bearer token; `useApi(path, { poll })` for 30 s refresh |

@@ -55,6 +55,7 @@ OPTIONS: dict[str, Option] = {
     "income": Option("Income", "credit", "income", "Income", "Other income"),
 }
 ACCEPT, LIKE = "accept", "like:"     # keep the app's guess / copy an earlier answer
+REMOVE = "remove"                    # a cash item from Muse that is not right
 
 
 _BANK_TRANSFER = re.compile(r"\b(?:neft|rtgs|imps)\b", re.I)
@@ -71,6 +72,8 @@ def _starting_guess(t: Transaction, v: learn.Vector, repeat: bool) -> tuple[dict
         return ({"cashback": 0.6 if small else 0.35, "refund": 0.4 if small else 0.6, "income": 0.05}, t.review_prompt)
     if t.classification_source in ("order", "rule", "merchant", "llm") and t.category:
         return {ACCEPT: 1.0}, t.review_prompt
+    if t.classification_source == "cash_log":
+        return {ACCEPT: 1.0, REMOVE: 0.4}, t.review_prompt
     known = t.person_id is not None
     if t.direction == "credit":
         if v.amount > SMALL and _BANK_TRANSFER.search(f"{t.payment_method or ''} {t.raw_description}"):
@@ -121,6 +124,8 @@ def _label(key: str, t: Transaction, example: Transaction | None) -> str:
         if t.classification_source == "keyword" and t.subcategory in ("Restaurants", "Cafe"):
             return "Just me"
         return f"Yes, {(t.subcategory or t.category or 'correct').lower()}"
+    if key == REMOVE:
+        return "No, remove it"
     if key.startswith(LIKE) and example is not None:
         return example.subcategory or example.category or example.transaction_type.replace("_", " ").capitalize()
     return OPTIONS[key].label

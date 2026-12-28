@@ -23,6 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ..cash import muse
 from ..llm import extract as llm
 from ..matching.orders import match_order, run_order_matching
 from ..matching.receipts import match_receipt, run_matching
@@ -30,7 +31,7 @@ from ..models import EmailEvent, Mandate, Receipt
 from ..processing.ledger import ingest_parsed
 from ..purchases.service import record_order
 from ..subscriptions.detector import link_mandate_merchant
-from .parsers import BANK_PARSERS, SKIP_OTP, classify, generic, mandates, orders, receipts
+from .parsers import BANK_PARSERS, SKIP_OTP, cash_log, classify, generic, mandates, orders, receipts
 from .parsers.base import EmailMessage
 from .parsers.orders.base import html_to_text
 from .senders import is_bank
@@ -70,6 +71,20 @@ def _ingest_order(db: Session, user_id, msg: EmailMessage, ev: EmailEvent, resul
     order, created = record_order(db, user_id, po, ev.id)
     ev.parser, ev.status = po.parser, "parsed" if created else "duplicate"
     result.update(order_id=str(order.id), items=len(order.items), match_status=match_order(db, order))
+
+
+def _ingest_cash_log(db: Session, user_id, msg: EmailMessage, ev: EmailEvent, result: dict) -> None:
+    if msg.sender.strip().lower() != muse.address(db, user_id):
+        ev.status, ev.error = "ignored", muse.NOT_YOURS_YET
+        return
+    try:
+        log_ = cash_log.parse(msg)
+    except cash_log.BadLog as exc:
+        ev.status, ev.error, ev.attempts = "failed", str(exc), MAX_ATTEMPTS    # reading it again would not help
+        return
+    changed, why = muse.apply(db, user_id, log_, msg.received_at)
+    ev.parser, ev.status, ev.error = "cash_log", "parsed" if changed else "duplicate", why
+    result["created"] = changed and bool(log_.items)
 
 
 def run_post_ingest_jobs(db: Session, user_id) -> None:
@@ -130,7 +145,7 @@ def ingest_email(db: Session, user_id, msg: EmailMessage, provider: str = "gmail
     keep_subject = kind != "ignored" or (is_bank(msg.sender) and skipped != SKIP_OTP)
     ev.subject = msg.subject[:200] if keep_subject else None
     ev.body_sha256, ev.attempts, ev.status, ev.error, ev.parser = body_sha, attempts, "received", None, None
-    if twin:   # the same email already arrived through another route (Gmail and forwarding)
+    if twin and kind != "cash_log":   # the same email already arrived through another route (Gmail and forwarding)
         ev.status, ev.parser = "duplicate", twin.parser
         try:
             db.commit()
@@ -147,6 +162,8 @@ def ingest_email(db: Session, user_id, msg: EmailMessage, provider: str = "gmail
     try:
         if kind == "ignored":
             ev.status, ev.error = "ignored", skipped
+        elif kind == "cash_log":
+            _ingest_cash_log(db, user_id, msg, ev, result)
         elif kind == "receipt":
             r = receipts.parse(msg)
             if not r:

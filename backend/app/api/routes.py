@@ -9,7 +9,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..assistant.engine import answer
-from ..cash import conversation
+from ..cash import conversation, muse
 from ..cash import service as cash
 from ..cash import twilio, whatsapp
 from ..cash.parser import CashItem, categorise, parse_items
@@ -33,7 +33,7 @@ from ..sync import state
 from ..sync.cron import run_jobs as run_background_jobs
 from ..sync.gmail_sync import UNREAD_BANKS_KEY
 from . import serialize as S
-from .deps import current_user
+from .deps import current_user, interactive_user
 from ..clock import now_local, to_local, today_local
 
 router = APIRouter(prefix="/api")
@@ -279,6 +279,14 @@ def resolve(txn_id: UUID, body: Resolve, db: Session = Depends(get_db), user: Us
     """One-tap answer from the review queue. Never creates a rule: repeated
     identical answers are what teach the classifier (classification.learn)."""
     t = _get_txn(db, user, txn_id)
+    if t.classification_source == muse.SOURCE and body.option in (suggest.ACCEPT, suggest.REMOVE):
+        try:
+            muse.answer(db, t, keep=body.option == suggest.ACCEPT)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        db.commit()
+        db.refresh(t)
+        return {"transaction": S.txn(t), "also_resolved": 0}
     c, merchant_id = Correction(), None
     if body.option == suggest.ACCEPT:
         if not t.category or t.accounting_treatment == "unclassified":
@@ -342,7 +350,8 @@ def _debt_repaid_by(db: Session, user: User, t: Transaction) -> UUID | None:
 def reopen(txn_id: UUID, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Undo an answer: back to the review queue, with what it recorded removed."""
     t = _get_txn(db, user, txn_id)
-    if t.classification_source != "manual" or t.source_type != "email":
+    cash_entry = t.source_type == "whatsapp" and t.payment_method == "cash"
+    if t.classification_source != "manual" or not (t.source_type == "email" or cash_entry):
         raise HTTPException(409, "Only an answered bank transaction can be undone")
     for r in db.scalars(select(Reimbursement).where(Reimbursement.user_id == user.id, or_(
             Reimbursement.expense_transaction_id == t.id, Reimbursement.reimbursement_transaction_id == t.id))).all():
@@ -354,6 +363,12 @@ def reopen(txn_id: UUID, db: Session = Depends(get_db), user: User = Depends(cur
             db.delete(r)
         else:
             raise HTTPException(409, "Someone has already paid you back for this. Edit it instead.")
+    if cash_entry:
+        if not muse.ask_again(db, t):
+            raise HTTPException(409, "Only an answered bank transaction can be undone")
+        db.commit()
+        db.refresh(t)
+        return S.txn(t)
     t.classification_source = t.category = t.subcategory = t.merchant_id = t.person_id = None
     t.related_transaction_id, t.counterparty_type, t.transaction_type = None, "unknown", "unknown"
     db.flush()
@@ -724,8 +739,11 @@ class CashIn(BaseModel):
 
 @router.get("/cash")
 def cash_overview(db: Session = Depends(get_db), user: User = Depends(current_user)):
-    entries = db.scalars(select(CashEntry).where(CashEntry.user_id == user.id)
+    rows = db.execute(select(CashEntry, Transaction.needs_review).outerjoin(
+        Transaction, CashEntry.transaction_id == Transaction.id).where(
+            CashEntry.user_id == user.id, func.coalesce(Transaction.status, "") != muse.REMOVED)
                          .order_by(CashEntry.spent_on.desc(), CashEntry.created_at.desc()).limit(200)).all()
+    entries = [x for x, _ in rows]
     history = db.scalars(select(ReminderHistory).where(ReminderHistory.user_id == user.id)
                          .order_by(ReminderHistory.sent_at.desc()).limit(20)).all()
     s, e = A.month_bounds()
@@ -737,9 +755,11 @@ def cash_overview(db: Session = Depends(get_db), user: User = Depends(current_us
     db.commit()
     return {
         "entries": [{"id": str(x.id), "description": x.description, "amount": x.amount, "category": x.category,
-                     "spent_on": x.spent_on.isoformat(), "channel": x.channel} for x in entries],
+                     "spent_on": x.spent_on.isoformat(), "channel": x.channel, "needs_review": bool(ask)}
+                    for x, ask in rows],
         "month": {"withdrawn": withdrawals, "reported": round(reported, 2),
                   "unaccounted": round(max(withdrawals - reported, 0), 2)},
+        "muse": muse.overview(db, user.id),
         "reminders": {**schedule, "whatsapp_configured": bool(user.whatsapp_number) and
                       (twilio.configured() or whatsapp.configured()),
                       "history": [{"sent_at": S.iso(h.sent_at), "status": h.status, "interval_days": h.interval_days_used,
@@ -762,6 +782,28 @@ def add_cash(body: CashIn, db: Session = Depends(get_db), user: User = Depends(c
     db.commit()
     return {"recorded": [{"description": e.description, "amount": e.amount, "category": e.category} for e in entries],
             "total": sum(e.amount for e in entries)}
+
+
+class MuseIn(BaseModel):
+    address: str = Field(max_length=120)
+
+
+@router.post("/cash/muse")
+def link_muse(body: MuseIn, db: Session = Depends(get_db), user: User = Depends(interactive_user)):
+    """This Muse address is mine: read its cash logs, starting with those already received."""
+    try:
+        muse.link(db, user.id, body.address)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    db.commit()
+    return muse.overview(db, user.id)
+
+
+@router.delete("/cash/muse")
+def unlink_muse(db: Session = Depends(get_db), user: User = Depends(interactive_user)):
+    muse.unlink(db, user.id)
+    db.commit()
+    return muse.overview(db, user.id)
 
 
 class ChatIn(BaseModel):
@@ -837,7 +879,7 @@ def skipped_emails(db: Session = Depends(get_db), user: User = Depends(current_u
         .limit(500)).all()
     return [{"id": str(e.id), "sender": e.sender, "subject": e.subject, "received_at": S.iso(e.received_at),
              "unread": e.status == "failed",
-             "reason": "Ledger couldn’t read it" if e.status == "failed" else e.error or "Not a payment",
+             "reason": (e.error if e.message_kind == "cash_log" else "Ledger couldn’t read it") if e.status == "failed" else e.error or "Not a payment",
              "gmail_id": e.message_id if e.provider == "gmail" else None}
             for e in rows if e.status == "failed" or is_bank(e.sender or "")][:50]
 

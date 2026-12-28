@@ -2,10 +2,11 @@
 import Link from "next/link";
 import { ReactNode, useEffect, useRef } from "react";
 import { inr } from "@/lib/api";
+import Anna, { type Mood } from "./Anna";
 
 /** Chart axis text, shared by every chart. */
-export const AXIS = { fontSize: 12, fill: "#626873" };
-export const GRID = "#eceef1";
+export const AXIS = { fontSize: 13, fill: "var(--text-3)" };
+export const GRID = "var(--border)";
 
 export function Card({ title, extra, children, className = "", flush = false }:
   { title?: ReactNode; extra?: ReactNode; children: ReactNode; className?: string; flush?: boolean }) {
@@ -56,8 +57,13 @@ export function Sheet({ open, onClose, label, bottom = false, children }:
 }
 
 export function Loading({ error }: { error?: string | null }) {
-  if (error) return <div className="error" role="alert">This didn’t load ({error}). Check your connection, then refresh the page.</div>;
-  return <div className="empty" role="status">Loading…</div>;
+  if (error) return <div className="empty" role="alert"><Anna mood="worried" /><b>This didn’t load</b>{error}. Check your connection, then refresh the page.</div>;
+  return <div className="empty" role="status"><Anna mood="thinking" size={56} body={false} />Loading…</div>;
+}
+
+/** Nothing to show, said by Anna. */
+export function Empty({ mood = "calm", title, children }: { mood?: Mood; title: ReactNode; children?: ReactNode }) {
+  return <div className="empty"><Anna mood={mood} /><b>{title}</b>{children}</div>;
 }
 
 export function ChartTip({ active, payload, label, fmt, labelFmt }: any) {

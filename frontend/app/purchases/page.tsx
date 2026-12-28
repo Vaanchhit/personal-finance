@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Card, HBars, Loading, More, PageHead } from "@/components/ui";
+import { Card, Empty, HBars, Loading, More, PageHead } from "@/components/ui";
 import { TxnDrawer } from "@/components/Transactions";
 import { fmtDate, inr, ledgerChanged, POLL_MS, useApi } from "@/lib/api";
 
@@ -29,9 +29,9 @@ export default function Purchases() {
           <input className="input" aria-label="Month" type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
         </div>
         <Card flush>
-          {!list.data ? <Loading error={list.error} /> : list.data.items.length === 0 ? <div className="empty">{qs ?
-            <><b>No matches</b>Try a shorter search or clear the filters.</> :
-            <><b>No items yet</b>Orders from Swiggy, Zomato, Blinkit, Zepto, Nykaa, Amazon, Flipkart and Myntra show up here once Gmail is connected.</>}</div> :
+          {!list.data ? <Loading error={list.error} /> : list.data.items.length === 0 ? qs ?
+            <Empty mood="curious" title="No matches">Try a shorter search or clear the filters.</Empty> :
+            <Empty title="No items yet">Orders from Swiggy, Zomato, Blinkit, Zepto, Nykaa, Amazon, Flipkart and Myntra show up here once Gmail is connected.</Empty> :
             <ul className="list" style={{ paddingTop: 6 }}>{list.data.items.map((i: any) => <li key={i.id}>{i.transaction_id ?
               <button className="item" onClick={() => setOpen(i.transaction_id)}>{body(i)}</button> : <div className="item">{body(i)}</div>}</li>)}</ul>}
         </Card>

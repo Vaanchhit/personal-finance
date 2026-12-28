@@ -162,6 +162,8 @@ def ingest_email(db: Session, user_id, msg: EmailMessage, provider: str = "gmail
     try:
         if kind == "ignored":
             ev.status, ev.error = "ignored", skipped
+        elif msg.doubt:         # reads like a payment, but the sender is not proven: show it, don't book it
+            ev.status, ev.error, ev.attempts = "failed", msg.doubt, MAX_ATTEMPTS
         elif kind == "cash_log":
             _ingest_cash_log(db, user_id, msg, ev, result)
         elif kind == "receipt":

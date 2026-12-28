@@ -8,7 +8,7 @@ from cryptography.fernet import Fernet
 os.environ.update({
     "DATABASE_URL": "sqlite:///./test_finance.db",
     "AUTH_MODE": "dev", "LLM_PROVIDER": "none", "SUPABASE_JWT_SECRET": "test-jwt-secret-at-least-32-bytes-long!!",
-    "SUPABASE_URL": "", "ALLOWED_EMAILS": "", "CRON_SECRET": "test-cron-secret",
+    "SUPABASE_URL": "", "ALLOWED_EMAILS": "", "OPEN_SIGNUP": "true", "CRON_SECRET": "test-cron-secret",
     "TOKEN_ENCRYPTION_KEY": Fernet.generate_key().decode(),
     "GOOGLE_CLIENT_ID": "test-client", "GOOGLE_CLIENT_SECRET": "test-secret", "GOOGLE_REDIRECT_URI": "",
     "GMAIL_PUBSUB_TOPIC": "", "GMAIL_PUSH_TOKEN": "test-push-token",

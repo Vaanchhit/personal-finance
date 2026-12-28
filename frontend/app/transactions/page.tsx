@@ -1,7 +1,7 @@
 "use client";
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Card, Loading, PageHead, Sheet } from "@/components/ui";
+import { Card, Empty, Loading, PageHead, Sheet } from "@/components/ui";
 import { TxnDrawer, TxnList } from "@/components/Transactions";
 import { api, ledgerChanged, POLL_MS, today, useApi } from "@/lib/api";
 
@@ -61,8 +61,8 @@ function TransactionsInner() {
       </div>
       <Card flush>
         {!list.data ? <Loading error={list.error} /> : list.data.items.length === 0 ?
-          <div className="empty">{q || on ? <><b>No matches</b>Try a shorter search or clear the filters.</> :
-            <><b>No payments yet</b>They appear here once Gmail is connected, or you can add one yourself.</>}</div> :
+          (q || on ? <Empty mood="curious" title="No matches">Try a shorter search or clear the filters.</Empty> :
+            <Empty title="No payments yet">They appear here once Gmail is connected, or you can add one yourself.</Empty>) :
           <TxnList items={list.data.items} onOpen={setOpen} />}
       </Card>
       {list.data && list.data.items.length < list.data.total && <div className="row" style={{ justifyContent: "center", marginTop: 16 }}>

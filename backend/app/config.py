@@ -27,7 +27,9 @@ class Settings(BaseSettings):
     # Expected JWT "iss". Default {SUPABASE_URL}/auth/v1; set it when Supabase Auth is on a custom domain
     # (e.g. https://auth.example.com/auth/v1).
     supabase_jwt_issuer: str = ""
-    allowed_emails: str = ""               # comma separated allow-list; empty = any Supabase user
+    allowed_emails: str = ""               # comma separated allow-list of who may sign in
+    # With no allow-list, only the first person to sign in gets a ledger; true lets anyone create one.
+    open_signup: bool = False
     cron_secret: str = ""                  # bearer secret for POST /api/cron/tick
 
     # ---------------------------------------------------------------- classification & matching

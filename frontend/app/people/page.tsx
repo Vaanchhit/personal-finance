@@ -1,7 +1,7 @@
 "use client";
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Card, Facts, Loading, More, PageHead, Sheet } from "@/components/ui";
+import { Card, Empty, Facts, Loading, More, PageHead, Sheet } from "@/components/ui";
 import { TxnDrawer, TxnList } from "@/components/Transactions";
 import { api, humanize, inr, ledgerChanged, useApi } from "@/lib/api";
 
@@ -40,15 +40,16 @@ function PeopleInner() {
 
       {sel ? (!p ? <Loading error={detail.error} /> : <Person p={p} onOpen={setOpen} />) : <div className="stack">
         <div className="row">
-          <input className="input grow" type="search" aria-label="Find a person" placeholder="Find a person…" value={find} onChange={(e) => setFind(e.target.value)} />
+          <input className="input grow" style={{ flexBasis: 220 }} type="search" aria-label="Find a person" placeholder="Find a person…" value={find} onChange={(e) => setFind(e.target.value)} />
           <label className="row" style={{ minHeight: 40 }}><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />Include contacts I haven’t paid</label>
         </div>
         <Card flush>
-          {!data ? <Loading error={error} /> : rows.length === 0 ? <div className="empty">{find ? <><b>No one by that name</b>Try a shorter search.</> :
-            <><b>No one here yet</b>People appear once you’ve sent or received money with them.</>}</div> :
+          {!data ? <Loading error={error} /> : rows.length === 0 ? find ? <Empty mood="curious" title="No one by that name">Try a shorter search.</Empty> :
+            <Empty title="No one here yet">People appear once you’ve sent or received money with them.</Empty> :
             <ul className="list" style={{ paddingTop: 6 }}>{rows.map((x) => {
               const owed = x.outstanding_reimbursements + x.they_owe_you_loans;
               return <li key={x.id}><button className="item" onClick={() => go(`?id=${x.id}`)}>
+                <span className="tile initial" aria-hidden="true">{x.name.trim()[0]?.toUpperCase()}</span>
                 <span className="what"><span className="name clip">{x.name}</span>
                   <span className="meta clip">{x.transaction_count ? `Sent ${inr(x.total_sent)}, received ${inr(x.total_received)}` : "No payments yet"}</span></span>
                 <span className="end">{owed > 0 ? <span className="badge warn">Owes you {inr(owed)}</span> :
@@ -72,7 +73,7 @@ function Person({ p, onOpen }: { p: any; onOpen: (id: string) => void }) {
       <Card>
         {owed === owe ? <div className="big-amt" style={{ marginBottom: 12 }}>All settled</div> : <>
           <div className="muted">{owe > owed ? "You owe" : "Owes you"}</div>
-          <div className="hero-value" style={{ fontSize: 40 }}>{inr(Math.abs(owed - owe))}</div></>}
+          <div className="hero-value" style={{ fontSize: 56 }}>{inr(Math.abs(owed - owe))}</div></>}
         <Facts items={[{ label: "Sent", value: inr(p.total_sent) }, { label: "Received", value: inr(p.total_received) },
           ...(p.shared_expenses > 0 ? [{ label: "Their share of bills", value: inr(p.shared_expenses) }] : [])]} />
       </Card>

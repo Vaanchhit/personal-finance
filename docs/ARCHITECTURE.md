@@ -140,6 +140,14 @@ Candidates: successful email/statement debits not already linked to an order, in
   `integrations` have no policies at all.
 - **Users.** First Supabase sign-in creates a `users` row keyed by `auth_user_id`; a row with the same email and
   no auth link (data copied from SQLite) is claimed instead. `ALLOWED_EMAILS` gates who can sign in at all.
+  With it empty, only the first person to sign in gets a ledger (`OPEN_SIGNUP=true` lifts that).
+- **Forged emails.** An email counts only if Gmail's own check says it really came from the bank or shop
+  (`doubt_about` in `integrations/google.py`: DMARC, or aligned DKIM/SPF) and Gmail didn't file it as spam.
+  A doubtful one is never booked and never dropped silently: it is listed in Settings with the reason.
+- **Browser protection.** `frontend/middleware.ts` sends a content security policy with a one-time code per page
+  view; `backend/app/hardening.py` marks every API answer private and uncacheable. API docs pages are off when deployed.
+- **No payment ability.** Gmail access is read-only, no bank credentials are stored, and no code path pays or transfers.
+- **Attack tests** live in `backend/tests/test_security.py` and run on every push.
 - **Secrets at rest.** Gmail refresh tokens are Fernet-encrypted (`TOKEN_ENCRYPTION_KEY`); PATs are stored as
   SHA-256 hashes with a display prefix; OAuth `state` is HMAC-signed and expires in 15 minutes.
 - **Machine endpoints** (`public_routes.py`) each verify their own proof: `CRON_SECRET` (constant-time),

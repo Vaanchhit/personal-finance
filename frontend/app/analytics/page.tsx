@@ -25,9 +25,9 @@ export default function Insights() {
           <ResponsiveContainer width="100%" height={240}>
             <BarChart data={monthly} margin={{ top: 4, right: 4, left: 0, bottom: 0 }} barGap={2}>
               <CartesianGrid vertical={false} stroke={GRID} />
-              <XAxis dataKey="label" tick={AXIS} tickLine={false} axisLine={{ stroke: "#e4e6ea" }} />
+              <XAxis dataKey="label" tick={AXIS} tickLine={false} axisLine={{ stroke: "var(--border)" }} />
               <YAxis tick={AXIS} tickLine={false} axisLine={false} tickFormatter={inrShort} width={48} />
-              <Tooltip cursor={{ fill: "#f4f5f7" }} content={<ChartTip fmt={inr} labelFmt={full} />} />
+              <Tooltip cursor={{ fill: "var(--surface-2)" }} content={<ChartTip fmt={inr} labelFmt={full} />} />
               <Bar dataKey="Income" fill="var(--series-1)" radius={[4, 4, 0, 0]} maxBarSize={20} isAnimationActive={false} />
               <Bar dataKey="Spending" fill="var(--series-2)" radius={[4, 4, 0, 0]} maxBarSize={20} isAnimationActive={false} />
             </BarChart>

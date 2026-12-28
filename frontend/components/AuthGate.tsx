@@ -2,6 +2,7 @@
 import { ReactNode, useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import Nav from "./Nav";
+import { Loading } from "./ui";
 import { authEnabled, supabase } from "@/lib/supabase";
 
 /** Every page needs a session when Supabase Auth is configured, except
@@ -26,7 +27,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
 
   if (path === "/privacy") return <main className="privacy-main">{children}</main>;
   if (path === "/login") return <main className="login-main">{children}</main>;
-  if (state !== "in") return <main className="login-main"><div className="empty">Loading…</div></main>;
+  if (state !== "in") return <main className="login-main"><Loading /></main>;
   return (
     <div className="shell">
       <a className="skip" href="#main">Skip to content</a>

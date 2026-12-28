@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { api, fmtDate, humanize, inr, useApi } from "@/lib/api";
-import { Loading, More, Sheet } from "./ui";
+import { Empty, Loading, More, Sheet } from "./ui";
 
 export type Txn = {
   id: string; date: string; amount: number; direction: "debit" | "credit"; counterparty: string;
@@ -11,6 +11,29 @@ export type Txn = {
 };
 
 const COUNTED = ["expense", "expense_reduction", "income", "unclassified"];
+
+const TILES: Record<string, string> = {
+  Food: "M7 4v6a2.5 2.5 0 0 0 5 0V4M9.500 4v16M17 20v-7M17 13c-2 0-2.500-2-2.500-4.500S15.500 4 17 4z",
+  Transport: "M5 16v-4l1.800-5h10.400L19 12v4M4 16h16M7 16v2.500M17 16v2.500M5.500 12h13",
+  Shopping: "M6 8h12l1 12H5zM9 10V7a3 3 0 0 1 6 0v3",
+  "Bills & Utilities": "M13 3 6 13.500h5L10 21l8-11h-5.500z",
+  Subscriptions: "M19 8a8 8 0 0 0-14.500 2M4 5v5h5M5 16a8 8 0 0 0 14.500-2M20 19v-5h-5",
+  Housing: "M4 11 12 4l8 7v9H4zM10 20v-5h4v5",
+  Health: "M12 20S4 15 4 9.500A4.200 4.200 0 0 1 12 7.500 4.200 4.200 0 0 1 20 9.500C20 15 12 20 12 20z",
+  Entertainment: "M4 8a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2.500a1.500 1.500 0 0 0 0 3V16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-2.500a1.500 1.500 0 0 0 0-3zM14 7v10",
+  Travel: "M5 8h14v11H5zM9 8V5h6v3M9 8v11M15 8v11",
+  "Personal care": "M6 6.500a2 2 0 1 0 4 0 2 2 0 1 0-4 0M6 17.500a2 2 0 1 0 4 0 2 2 0 1 0-4 0M9.500 8 19 17M9.500 16 19 7",
+  Education: "M12 7c-2-1.500-5-2-8-2v13c3 0 6 .500 8 2 2-1.500 5-2 8-2V5c-3 0-6 .500-8 2zM12 7v13",
+  Transfers: "M4 9h15l-4-4M20 15H5l4 4",
+  Investments: "M4 17l5-5 4 3 7-8M15 7h5v5",
+  in: "M12 5v13M6 12.500l6 6 6-6",
+  other: "M7 4h10v16l-2.500-1.500L12 20l-2.500-1.500L7 20zM10 9h4M10 13h4",
+};
+/** What kind of payment it was, at a glance. A question mark means it is waiting for an answer. */
+const Tile = ({ t }: { t: Txn }) => t.needs_review ? <span className="tile ask" aria-hidden="true">?</span> : (
+  <span className={`tile ${t.direction === "credit" ? "in" : ""}`} aria-hidden="true">
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <path d={t.direction === "credit" ? TILES.in : TILES[t.category ?? ""] ?? TILES.other} /></svg></span>);
 
 const dayName = (iso: string) => {
   const d = new Date(iso), now = new Date();
@@ -25,7 +48,7 @@ const dayName = (iso: string) => {
 /** Payments grouped by day. The same list on a phone and a wide screen;
  *  everything else about a payment is one tap away in the panel. */
 export function TxnList({ items, onOpen }: { items: Txn[]; onOpen: (id: string) => void }) {
-  if (!items.length) return <div className="empty">No payments here.</div>;
+  if (!items.length) return <Empty mood="asleep" title="No payments here" />;
   const days: [string, Txn[]][] = [];
   for (const t of items) {
     const name = dayName(t.date);
@@ -34,7 +57,7 @@ export function TxnList({ items, onOpen }: { items: Txn[]; onOpen: (id: string) 
   return <>{days.map(([name, rows]) => (
     <section key={name}><h3 className="day">{name}</h3>
       <ul className="list">{rows.map((t) => (
-        <li key={t.id}><button className="item" onClick={() => onOpen(t.id)}>
+        <li key={t.id}><button className="item" onClick={() => onOpen(t.id)}><Tile t={t} />
           <span className="what"><span className="name clip">{t.counterparty}</span>
             <span className={`meta clip ${t.needs_review ? "ask" : ""}`}>{t.needs_review ? "Needs an answer" : t.subcategory ?? t.category ?? humanize(t.transaction_type)}</span></span>
           <span className="end"><span className={`amt ${t.direction === "credit" ? "credit" : ""}`}>{t.direction === "credit" ? "+" : ""}{inr(t.amount, true)}</span>

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Card, PageHead } from "@/components/ui";
+import Anna from "@/components/Anna";
 import { api } from "@/lib/api";
 
 const EXAMPLES = [
@@ -29,31 +29,31 @@ export default function Assistant() {
   }
   return (
     <>
-      <PageHead title="Ask a question" sub="Answers are worked out from your own payments, never guessed." />
-      <Card>
+      {turns.length > 0 && <header className="page-head"><h1>Ask a question</h1></header>}
         <div className="stack" aria-live="polite">
-          {turns.length === 0 && <div className="stack">
-            <div className="muted">Try one of these</div>
-            <div className="chips" style={{ marginTop: 0 }}>{EXAMPLES.map((e) => <button key={e} className="chip" style={{ textAlign: "left", borderRadius: 12, paddingBlock: 8 }} onClick={() => ask(e)}>{e}</button>)}</div>
+          {turns.length === 0 && <div className="ask-start">
+            <Anna mood="curious" size={128} />
+            <h1>What do you want to know?</h1>
+            <p className="sub">Answers are worked out from your own payments, never guessed.</p>
+            <div className="chips">{EXAMPLES.map((e) => <button key={e} className="chip" onClick={() => ask(e)}>{e}</button>)}</div>
           </div>}
           {turns.map((t, i) => (
             <div key={i} className="stack" style={{ gap: 6 }}>
               <div className="bubble me" style={{ maxWidth: "70%" }}>{t.q}</div>
-              <div className="bubble bot" style={{ maxWidth: "85%" }}>
+              <div className="turn"><Anna mood={t.a ? "calm" : "thinking"} size={36} body={false} /><div className="bubble bot">
                 {t.a ?? "Thinking…"}
                 {t.intent && t.intent !== "unknown" && <details style={{ marginTop: 6 }}>
                   <summary className="muted" style={{ cursor: "pointer" }}>Show the figures behind this</summary>
                   <pre className="raw" style={{ marginTop: 6, maxHeight: 220, overflow: "auto" }}>{JSON.stringify(t.data, null, 2)}</pre>
                 </details>}
-              </div>
+              </div></div>
             </div>))}
           <div ref={end} />
         </div>
-        <form className="row" style={{ marginTop: 16, flexWrap: "nowrap" }} onSubmit={(e) => { e.preventDefault(); ask(q); }}>
+        <form className="ask-bar" onSubmit={(e) => { e.preventDefault(); ask(q); }}>
           <input className="input grow" aria-label="Your question" autoComplete="off" placeholder="Ask about your money…" value={q} onChange={(e) => setQ(e.target.value)} />
           <button className="btn primary">Ask</button>
         </form>
-      </Card>
     </>
   );
 }

@@ -12,9 +12,10 @@ import hashlib
 import secrets
 import uuid
 from functools import lru_cache
+from typing import Annotated
 
 import jwt
-from fastapi import Depends, Header, HTTPException, Request
+from fastapi import Depends, Header, HTTPException, Query, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -24,6 +25,7 @@ from ..models import ApiToken, User
 from ..clock import now_local
 
 PAT_PREFIX = "pat_"
+Month = Annotated[str | None, Query(pattern=r"^20[0-9]{2}-(0[1-9]|1[0-2])$")]      # 2027-01
 
 
 # ----------------------------------------------------------------- tokens
@@ -66,7 +68,7 @@ def verify_supabase_jwt(token: str) -> dict:
     try:
         if alg == "HS256":
             if not s.supabase_jwt_secret:
-                raise HTTPException(500, "SUPABASE_JWT_SECRET is not configured")
+                raise HTTPException(401, "Unsupported token")
             key = s.supabase_jwt_secret
         elif alg in ("RS256", "ES256", "EdDSA"):
             if not s.supabase_url:
@@ -104,6 +106,9 @@ def user_for_claims(db: Session, claims: dict) -> User:
         if user:
             user.auth_user_id = sub
     if not user:
+        if not allowed and not s.open_signup and db.scalar(select(User.id).where(User.auth_user_id.is_not(None))
+                                                           .limit(1)):
+            raise HTTPException(403, "This ledger is private")
         meta = claims.get("user_metadata") or {}
         user = User(auth_user_id=sub, email=email, display_name=meta.get("full_name") or meta.get("name")
                     or (email.split("@")[0] if email else None))

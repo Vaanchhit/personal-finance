@@ -1,7 +1,11 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
+import Anna from "@/components/Anna";
 import { authEnabled, supabase } from "@/lib/supabase";
+
+/** Shown only once Google sign-in is also switched on in Supabase; the button fails without it. */
+const GOOGLE = process.env.NEXT_PUBLIC_GOOGLE_SIGNIN === "true";
 
 export default function Login() {
   const [email, setEmail] = useState("");
@@ -24,31 +28,30 @@ export default function Login() {
   }
 
   return (
-    <div className="card login-card">
-      <div className="brand" style={{ padding: "0 0 14px" }}>Ledger<small>Personal finance</small></div>
-      {!authEnabled ? (
-        <div className="sub">Sign-in is off: this app runs in local mode. Set NEXT_PUBLIC_SUPABASE_URL and
-          NEXT_PUBLIC_SUPABASE_ANON_KEY to turn it on. <a href="/" style={{ textDecoration: "underline" }}>Open the app</a></div>
-      ) : sent ? (
-        <div className="stack">
-          <h2 style={{ margin: 0 }}>Check your email</h2>
+    <div className="login">
+      <div className="login-art"><Anna size={210} mood={sent ? "happy" : "calm"} /><p>Every rupee, accounted for.</p></div>
+      <div className="login-form">
+        <div className="brand"><Anna size={34} body={false} />Ledger</div>
+        {!authEnabled ? (
+          <div className="sub">Sign-in is off: this app runs in local mode. Set NEXT_PUBLIC_SUPABASE_URL and
+            NEXT_PUBLIC_SUPABASE_ANON_KEY to turn it on. <Link className="link" href="/">Open the app</Link></div>
+        ) : sent ? <>
+          <h1>Check your email</h1>
           <div className="sub">We sent a sign-in link to <b>{email}</b>. Open it on this device.</div>
           <button className="btn" onClick={() => setSent(false)}>Use a different email</button>
-        </div>
-      ) : (
-        <div className="stack">
-          <h2 style={{ margin: 0 }}>Sign in</h2>
-          <button className="btn" onClick={google}>Continue with Google</button>
-          <div className="muted" style={{ textAlign: "center", fontSize: 12 }}>or</div>
+        </> : <>
+          <h1>Sign in</h1>
           <form className="stack" onSubmit={magicLink}>
-            <input className="input" type="email" required placeholder="you@example.com" value={email}
-              onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
+            <label className="field">Your email
+              <input className="input" type="email" required placeholder="you@example.com" value={email}
+                onChange={(e) => setEmail(e.target.value)} autoComplete="email" /></label>
             <button className="btn primary" disabled={busy || !email}>{busy ? "Sending…" : "Email me a sign-in link"}</button>
           </form>
-          {error && <div className="error">{error}</div>}
-        </div>
-      )}
-      <div className="sub" style={{ marginTop: 14 }}><Link href="/privacy" style={{ textDecoration: "underline" }}>Privacy policy</Link></div>
+          {GOOGLE && <button className="btn" onClick={google}>Continue with Google</button>}
+          {error && <div className="error" role="alert">{error}</div>}
+        </>}
+        <div className="sub">Ledger reads payment emails. It can’t move money. <Link className="link" href="/privacy">Privacy policy</Link></div>
+      </div>
     </div>
   );
 }

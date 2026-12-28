@@ -72,17 +72,37 @@ def to_amount(text: str) -> float:
     return round(float(text.replace(",", "")), 2)
 
 
+_BLOCK = re.compile(r"<(style|script|head)\b", re.I)
+
+
+def _drop_blocks(body: str) -> str:
+    """Without <style>, <script> and <head> content. One pass, so an email made
+    of thousands of unclosed tags cannot stall the reader."""
+    low, out, at, unclosed = body.lower(), [], 0, set()
+    for m in _BLOCK.finditer(body):
+        tag = m.group(1).lower()
+        if m.start() < at or tag in unclosed:
+            continue
+        end = low.find(f"</{tag}>", m.end())
+        if end < 0:
+            unclosed.add(tag)
+            continue
+        out += [body[at:m.start()], " "]
+        at = end + len(tag) + 3
+    return "".join(out) + body[at:]
+
+
 def html_to_text(body: str) -> str:
     """Flatten HTML while keeping its structure: rows and blocks become lines,
     table cells are separated by ' | '."""
     if not re.search(r"<(?:html|body|table|div|p|br|td|span)\b", body, re.I):
         text = body
     else:
-        text = re.sub(r"(?is)<(style|script|head)\b.*?</\1>", " ", body)
+        text = _drop_blocks(body)
         text = re.sub(r"(?i)<br\s*/?>", "\n", text)
         text = re.sub(r"(?i)</(?:tr|p|div|li|h[1-6]|table|thead|tbody|section)>", "\n", text)
         text = re.sub(r"(?i)</t[dh]>", " | ", text)
-        text = re.sub(r"<[^>]+>", " ", text)
+        text = re.sub(r"<[^<>]+>", " ", text)
         text = html.unescape(text)
     lines = []
     for raw in text.replace("\r", "").replace("\xa0", " ").split("\n"):

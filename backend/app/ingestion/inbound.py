@@ -18,7 +18,7 @@ from .parsers.base import EmailMessage
 from ..clock import now_local
 
 MAX_BODY = 200_000
-FORWARD_MARKER = re.compile(r"-{2,}\s*Forwarded message\s*-{2,}|Begin forwarded message:|-----Original Message-----",
+FORWARD_MARKER = re.compile(r"(?<!-)-{2,}\s*Forwarded message\s*-{2,}|Begin forwarded message:|-----Original Message-----",
                             re.I)
 FWD_FROM = re.compile(r"^\s*From:\s*(.+)$", re.I | re.M)
 FWD_SUBJECT = re.compile(r"^\s*Subject:\s*(.+)$", re.I | re.M)

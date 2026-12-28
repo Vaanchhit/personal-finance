@@ -76,6 +76,8 @@ Ledger fetches the public key from `SUPABASE_URL`. If it only shows a **Legacy J
 - **Redirect URLs**: add the same address, and `http://localhost:3000` for local use.
 
 **Authentication → Sign In / Providers**: *Email* is on by default — that gives you magic-link sign-in.
+
+**After your own first sign-in**, turn off *Allow new users to sign up* on the same page. Ledger already refuses strangers; this stops them from creating a sign-in at all.
 For "Continue with Google", see Part 5c.
 
 > Free Supabase projects pause after a week without any activity. The 30-minute timer (Part 4) normally keeps
@@ -112,7 +114,7 @@ forever: if it changes, Gmail has to be reconnected.
    | `SUPABASE_URL` | from 2d |
    | `SUPABASE_JWT_SECRET` | from 2d, only if you have a legacy secret |
    | `SUPABASE_JWT_ISSUER` | only with a custom Supabase Auth domain: `https://<that domain>/auth/v1` |
-   | `ALLOWED_EMAILS` | your email address (only these people can use the app) |
+   | `ALLOWED_EMAILS` | your email address (only these people can use the app). If you leave it empty, the first person to sign in owns the ledger and everyone else is turned away |
    | `CRON_SECRET` | from 3a |
    | `TOKEN_ENCRYPTION_KEY` | from 3a |
    | `TIMEZONE` | `Asia/Kolkata` |
@@ -207,6 +209,7 @@ The magic link works without this. To add the Google button:
 1. In the same Google Cloud client (5a step 6), add the redirect URI
    `https://<your-project-ref>.supabase.co/auth/v1/callback`.
 2. Supabase → **Authentication → Sign In / Providers → Google** → enable, paste the Client ID and secret, save.
+3. Vercel web project → environment variable `NEXT_PUBLIC_GOOGLE_SIGNIN` = `true`, then redeploy. The button stays hidden until then.
 
 ## Part 6 — Forward emails instead of connecting Gmail (optional)
 

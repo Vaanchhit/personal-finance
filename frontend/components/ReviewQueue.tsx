@@ -2,7 +2,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, fmtDate, inr, useApi } from "@/lib/api";
-import { Card, Loading } from "./ui";
+import Anna from "./Anna";
+import { Card, Empty, Loading } from "./ui";
 import type { Txn } from "./Transactions";
 
 type Option = { id: string; label: string; why: string | null; needs: "people" | null };
@@ -44,6 +45,17 @@ export default function ReviewQueue({ items, error, onReload, onMore }:
 
   if (!items) return <Card flush><Loading error={error} /></Card>;
   const rows = items.filter((t) => !hidden.has(t.id));
+  const [first, ...rest] = rows;
+  const choices = (t: Item) => splitting === t.id
+    ? <Split t={t} people={people ?? []} onCancel={() => setSplitting(null)}
+        onSave={(names) => answer(t, t.suggest.options.find((o) => o.needs === "people")!, names)} />
+    : <div className="chips">
+        {t.suggest.options.map((o, i) => (
+          <button key={o.id} title={o.why ?? undefined} className={`chip ${i === 0 && t.suggest.highlight ? "likely" : ""}`}
+            onClick={() => o.needs === "people" ? setSplitting(t.id) : answer(t, o)}>{o.label}</button>))}
+        <button className="chip more" onClick={() => onMore(t.id)}>More…</button>
+      </div>;
+  const amount = (t: Item) => `${t.direction === "credit" ? "+" : ""}${inr(t.amount, true)}`;
   const noContacts = people && !people.some((p) => p.source === "contacts");
   return (
     <>
@@ -51,27 +63,25 @@ export default function ReviewQueue({ items, error, onReload, onMore }:
         Your contacts aren’t loaded, so friends look like strangers here. <Link href="/people?import=1">Import them once</Link> to
         tell the two apart.</div>}
       {err && <div className="error" role="alert" style={{ marginBottom: 12 }}>{err}</div>}
-      <Card flush>
-        {rows.length === 0 ? <div className="empty"><b>All caught up</b>New payments that need an answer will show up here.</div> : rows.map((t) => (
-          <div key={t.id} className="review-item">
-            <div className="review-head">
-              <b className="clip" title={t.counterparty}>{t.counterparty}</b>
-              <b className={`amt ${t.direction === "credit" ? "credit" : ""}`}>{t.direction === "credit" ? "+" : ""}{inr(t.amount, true)}</b>
-            </div>
-            <div className="sub">{fmtDate(t.date)}. {t.suggest.question}</div>
-            {splitting === t.id
-              ? <Split t={t} people={people ?? []} onCancel={() => setSplitting(null)}
-                  onSave={(names) => answer(t, t.suggest.options.find((o) => o.needs === "people")!, names)} />
-              : <div className="chips">
-                  {t.suggest.options.map((o, i) => (
-                    <button key={o.id} title={o.why ?? undefined} className={`chip ${i === 0 && t.suggest.highlight ? "likely" : ""}`}
-                      onClick={() => o.needs === "people" ? setSplitting(t.id) : answer(t, o)}>{o.label}</button>))}
-                  <button className="chip more" onClick={() => onMore(t.id)}>More…</button>
-                </div>}
-          </div>))}
-      </Card>
+      {!first ? <Card><Empty mood="asleep" title="All caught up">New payments that need an answer will show up here.</Empty></Card> :
+        <section className="asking" aria-label="Next payment">
+          <Anna key={first.id} mood="curious" size={132} />
+          <div className="speech">
+            <div className="who"><b className="clip" title={first.counterparty}>{first.counterparty}</b><span>{fmtDate(first.date)}</span></div>
+            <div className={`big-amt ${first.direction === "credit" ? "credit" : ""}`}>{amount(first)}</div>
+            <div className="q">{first.suggest.question}</div>
+            {choices(first)}
+          </div>
+        </section>}
+      {rest.length > 0 && <Card title={`${rest.length} more`} flush>{rest.map((t) => (
+        <div key={t.id} className="review-item">
+          <div className="review-head"><b className="clip" title={t.counterparty}>{t.counterparty}</b>
+            <b className={`amt ${t.direction === "credit" ? "credit" : ""}`}>{amount(t)}</b></div>
+          <div className="sub">{fmtDate(t.date)}. {t.suggest.question}</div>
+          {choices(t)}
+        </div>))}</Card>}
       {done && <div className="toast" role="status">
-        <span>{done.text}{done.also > 0 && ` (and ${done.also} more like it)`}</span>
+        <span><Anna mood="happy" size={30} body={false} />{done.text}{done.also > 0 && ` (and ${done.also} more like it)`}</span>
         <button onClick={() => undo(done)}>Undo</button>
         <button aria-label="Dismiss" onClick={() => setDone(null)}>✕</button>
       </div>}

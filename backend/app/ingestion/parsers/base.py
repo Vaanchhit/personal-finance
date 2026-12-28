@@ -29,6 +29,7 @@ class EmailMessage:
     subject: str
     body: str
     received_at: datetime
+    doubt: str | None = None            # why the sender may not be who it says; such mail is shown, never booked
 
 
 @dataclass
@@ -88,7 +89,7 @@ def parse_date(text: str, fallback: datetime) -> datetime:
 
 
 def clean(text: str) -> str:
-    text = re.sub(r"<[^>]+>", " ", text)          # strip HTML tags
+    text = re.sub(r"<[^<>]+>", " ", text)         # strip HTML tags
     text = re.sub(r"&nbsp;|&#160;", " ", text)
     return re.sub(r"\s+", " ", text).strip()
 

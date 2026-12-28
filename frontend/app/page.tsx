@@ -2,9 +2,12 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import Anna from "@/components/Anna";
 import { AXIS, Card, ChartTip, Facts, HBars, Loading } from "@/components/ui";
 import { TxnDrawer, TxnList } from "@/components/Transactions";
 import { inr, inrShort, ledgerChanged, monthName, POLL_MS, shiftMonth, thisMonth, useApi } from "@/lib/api";
+
+const ON_PANEL = { ...AXIS, fill: "var(--panel-2)" };
 
 export default function Home() {
   const [month, setMonth] = useState(thisMonth());
@@ -30,14 +33,18 @@ export default function Home() {
       {empty && <Setup />}
 
       {data.review_count > 0 && <div className="callout">
-        <span><b>{data.review_count} payment{data.review_count > 1 ? "s need" : " needs"} a quick answer.</b> One tap each, so your totals are right.</span>
+        <span><Anna mood="curious" size={48} body={false} /><span><b>{data.review_count} payment{data.review_count > 1 ? "s need" : " needs"} a quick answer.</b> One tap each, so your totals are right.</span></span>
         <Link href="/review" className="btn primary">Review</Link></div>}
 
-      <Card className="hero">
-        <div className="muted">Spent in {name}</div>
-        <div className="hero-value">{inr(t.net_expenditure)}</div>
+      <section className="hero">
+        <div className="hero-top"><div>
+          <div className="muted">Spent in {name}</div>
+          <div className="hero-value">{inr(t.net_expenditure)}</div></div>
+          <Anna mood={mood(t.net_expenditure, data.pace)} size={132} /></div>
         <Compare spent={t.net_expenditure} pace={data.pace} previous={data.previous_label} />
         <Pace pace={data.pace} name={name} previous={data.previous_label} />
+      </section>
+      <Card>
         <Facts items={[
           { label: "Money in", value: inr(t.income) },
           { label: t.savings < 0 ? "Spent beyond income" : "Left over", value: inr(Math.abs(t.savings)) },
@@ -67,6 +74,13 @@ export default function Home() {
   );
 }
 
+/** Anna's face follows the same comparison the sentence beside it makes. */
+function mood(spent: number, pace: any) {
+  const was = pace.previous_same_point;
+  if (!was) return "calm";
+  return spent > was * 1.1 ? "worried" : spent < was * 0.95 ? "happy" : "calm";
+}
+
 /** A month in progress is compared at the same day of last month, never with the whole of it. */
 function Compare({ spent, pace, previous }: { spent: number; pace: any; previous: string }) {
   const was = pace.previous_same_point;
@@ -80,15 +94,15 @@ function Pace({ pace, name, previous }: { pace: any; name: string; previous: str
   if (pace.days.length < 2) return null;
   return (
     <figure style={{ margin: "16px 0 0" }} aria-label={`Running total of spending through ${name}, beside ${previous}`}>
-      <div className="legend"><span><i className="line" style={{ background: "var(--series-1)" }} />{name}</span>
-        <span><i className="line" style={{ background: "var(--context)" }} />{previous}</span></div>
-      <ResponsiveContainer width="100%" height={190}>
+      <div className="legend"><span><i className="line" style={{ background: "var(--coin)" }} />{name}</span>
+        <span><i className="line" style={{ background: "var(--panel-3)" }} />{previous}</span></div>
+      <ResponsiveContainer width="100%" height={200}>
         <LineChart data={pace.days} margin={{ top: 12, right: 8, left: 0, bottom: 0 }}>
-          <XAxis dataKey="day" tick={AXIS} tickLine={false} axisLine={{ stroke: "#e4e6ea" }} ticks={[1, 10, 20, pace.days.length]} />
-          <YAxis tick={AXIS} tickLine={false} axisLine={false} tickFormatter={inrShort} width={48} tickCount={4} />
+          <XAxis dataKey="day" tick={ON_PANEL} tickLine={false} axisLine={{ stroke: "#2c5747" }} ticks={[1, 10, 20, pace.days.length]} />
+          <YAxis tick={ON_PANEL} tickLine={false} axisLine={false} tickFormatter={inrShort} width={48} tickCount={4} />
           <Tooltip content={<ChartTip fmt={inr} labelFmt={(d: any) => `By day ${d}`} />} />
-          <Line dataKey="previous" name={previous} stroke="var(--context)" strokeWidth={2} strokeDasharray="4 4" dot={false} isAnimationActive={false} />
-          <Line dataKey="current" name={name} stroke="var(--series-1)" strokeWidth={2.5} dot={false} activeDot={{ r: 5 }} isAnimationActive={false} />
+          <Line dataKey="previous" name={previous} stroke="var(--panel-3)" strokeWidth={2} strokeDasharray="4 4" dot={false} isAnimationActive={false} />
+          <Line dataKey="current" name={name} stroke="var(--coin)" strokeWidth={3.5} dot={false} activeDot={{ r: 5 }} isAnimationActive={false} />
         </LineChart>
       </ResponsiveContainer>
     </figure>

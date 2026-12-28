@@ -21,6 +21,7 @@ from ..db import get_db
 from ..ingestion.parsers.base import EmailMessage
 from ..ingestion.pipeline import ingest_email
 from ..ingestion.senders import KNOWN_BANKS, is_bank
+from ..integrations import google
 from ..intelligence import analytics as A
 from ..intelligence import insights as I
 from ..models import (Account, CashEntry, ClassificationRule, EmailEvent, Mandate, Merchant, Order, Person,
@@ -33,7 +34,7 @@ from ..sync import state
 from ..sync.cron import run_jobs as run_background_jobs
 from ..sync.gmail_sync import UNREAD_BANKS_KEY
 from . import serialize as S
-from .deps import current_user, interactive_user
+from .deps import Month, current_user, interactive_user
 from ..clock import now_local, to_local, today_local
 
 router = APIRouter(prefix="/api")
@@ -66,7 +67,7 @@ def _get_txn(db: Session, user: User, txn_id: UUID) -> Transaction:
 # ----------------------------------------------------------------- overview
 
 @router.get("/overview")
-def overview(month: str | None = None, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def overview(month: Month = None, db: Session = Depends(get_db), user: User = Depends(current_user)):
     month = month or now_local().strftime("%Y-%m")
     s, e = A.month_bounds(month)
     txns = A.ledger(db, user.id, s, e)
@@ -97,8 +98,8 @@ def overview(month: str | None = None, db: Session = Depends(get_db), user: User
 
 @router.get("/transactions")
 def list_transactions(search: str | None = None, category: str | None = None, direction: str | None = None,
-                      month: str | None = None, needs_review: bool | None = None, person_id: UUID | None = None,
-                      treatment: str | None = None, limit: int = Query(100, le=500), offset: int = 0,
+                      month: Month = None, needs_review: bool | None = None, person_id: UUID | None = None,
+                      treatment: str | None = None, limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0, le=1_000_000),
                       db: Session = Depends(get_db), user: User = Depends(current_user)):
     q = select(Transaction).where(Transaction.user_id == user.id)
     if search:
@@ -517,7 +518,7 @@ def create_manual(body: ManualTxn, db: Session = Depends(get_db), user: User = D
 # ----------------------------------------------------------------- analytics
 
 @router.get("/analytics")
-def analytics(months: int = Query(6, ge=1, le=24), month: str | None = None, db: Session = Depends(get_db),
+def analytics(months: int = Query(6, ge=1, le=24), month: Month = None, db: Session = Depends(get_db),
               user: User = Depends(current_user)):
     month = month or now_local().strftime("%Y-%m")
     s, _ = A.month_bounds(A.shift_month(month, -(months - 1)))
@@ -877,9 +878,14 @@ def skipped_emails(db: Session = Depends(get_db), user: User = Depends(current_u
         EmailEvent.user_id == user.id, EmailEvent.status.in_(("ignored", "failed")),
         EmailEvent.received_at >= now_local() - timedelta(days=60)).order_by(EmailEvent.received_at.desc())
         .limit(500)).all()
+
+    def reason(e: EmailEvent) -> str:
+        if e.status != "failed":
+            return e.error or "Not a payment"
+        plain = e.message_kind == "cash_log" or e.error in (google.IN_SPAM, google.UNPROVEN)
+        return e.error if plain and e.error else "Ledger couldn’t read it"
     return [{"id": str(e.id), "sender": e.sender, "subject": e.subject, "received_at": S.iso(e.received_at),
-             "unread": e.status == "failed",
-             "reason": (e.error if e.message_kind == "cash_log" else "Ledger couldn’t read it") if e.status == "failed" else e.error or "Not a payment",
+             "unread": e.status == "failed", "reason": reason(e),
              "gmail_id": e.message_id if e.provider == "gmail" else None}
             for e in rows if e.status == "failed" or is_bank(e.sender or "")][:50]
 

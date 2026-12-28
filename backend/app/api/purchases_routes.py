@@ -12,7 +12,7 @@ from ..matching.orders import link_manually
 from ..models import Order, Transaction, User
 from ..purchases import analytics as PA
 from ..purchases.service import serialize
-from .deps import current_user
+from .deps import Month, current_user
 from ..clock import now_local
 
 router = APIRouter(prefix="/api")
@@ -20,7 +20,7 @@ router = APIRouter(prefix="/api")
 
 @router.get("/purchases")
 def purchases(search: str | None = None, merchant: str | None = None, category: str | None = None,
-              month: str | None = None, limit: int = Query(100, le=500), offset: int = 0,
+              month: Month = None, limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0, le=1_000_000),
               db: Session = Depends(get_db), user: User = Depends(current_user)):
     total, rows = PA.search_items(db, user.id, search=search, merchant=merchant, category=category, month=month,
                                   limit=limit, offset=offset)
@@ -34,7 +34,7 @@ def purchases(search: str | None = None, merchant: str | None = None, category: 
 
 
 @router.get("/purchases/summary")
-def purchases_summary(months: int = Query(6, ge=1, le=24), month: str | None = None,
+def purchases_summary(months: int = Query(6, ge=1, le=24), month: Month = None,
                       db: Session = Depends(get_db), user: User = Depends(current_user)):
     end = month or now_local().strftime("%Y-%m")
     start = shift_month(end, -(months - 1))

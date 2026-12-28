@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { LEDGER_CHANGED, POLL_MS, useApi } from "@/lib/api";
 import { authEnabled, signOut } from "@/lib/supabase";
+import Anna from "./Anna";
 import { Sheet } from "./ui";
 
 const ICONS: Record<string, string> = {
@@ -50,7 +51,7 @@ export default function Nav() {
   return (
     <>
       <aside className="sidebar">
-        <div className="brand">Ledger</div>
+        <div className="brand"><Anna size={34} body={false} />Ledger</div>
         <nav aria-label="Main" className="nav">{MAIN.map(link)}</nav>
         <nav aria-label="More" className="nav minor">{MORE.map(link)}</nav>
         {account}

@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Card, Facts, Loading, More, PageHead } from "@/components/ui";
+import { Card, Empty, Facts, Loading, More, PageHead } from "@/components/ui";
 import { api, fmtDate, humanize, inr, useApi } from "@/lib/api";
 
 const EVERY: Record<string, string> = { monthly: "a month", yearly: "a year", annual: "a year", weekly: "a week", quarterly: "a quarter" };
@@ -39,8 +39,8 @@ export default function Subscriptions() {
         <Card><Facts items={[{ label: "Every month", value: inr(s.monthly) }, { label: "Over a year", value: inr(s.annual) }, { label: "Active", value: s.active }]} /></Card>
         {flags.length > 0 && <Card title="Worth a look"><ul className="notes">{flags.map((f) => <li key={f.id}>{f.text}</li>)}</ul></Card>}
         <Card title="What you pay for" flush>{live.length ? <ul className="list">{live.map(row)}</ul> :
-          <div className="empty"><b>None found yet</b>They show up after a payment repeats.</div>}</Card>
-        {gone.length > 0 && <More title={`Cancelled (${gone.length})`}><ul className="list" style={{ margin: "0 -20px" }}>{gone.map(row)}</ul></More>}
+          <Empty title="None found yet">They show up after a payment repeats.</Empty>}</Card>
+        {gone.length > 0 && <More title={`Cancelled (${gone.length})`}><ul className="list" style={{ margin: "0 -24px" }}>{gone.map(row)}</ul></More>}
         {data.mandates.length > 0 && <More title="Who can collect money automatically">
           <ul className="lines">{data.mandates.map((m: any) => <li key={m.id}><span>{m.payee} <span className="muted">since {fmtDate(m.start_date)}, {humanize(m.status).toLowerCase()}</span></span>
             <span className="amt">up to {inr(m.max_amount)}</span></li>)}</ul></More>}

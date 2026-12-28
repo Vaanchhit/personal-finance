@@ -157,7 +157,8 @@ async def twilio_whatsapp(request: Request, db: Session = Depends(get_db)):
 def whatsapp_verify(request: Request):
     p = request.query_params
     token = get_settings().whatsapp_verify_token
-    if token and p.get("hub.mode") == "subscribe" and secrets.compare_digest(p.get("hub.verify_token", ""), token):
+    if token and p.get("hub.mode") == "subscribe" and secrets.compare_digest(
+            p.get("hub.verify_token", "").encode(), token.encode()):
         return p.get("hub.challenge", "")
     raise HTTPException(403)
 

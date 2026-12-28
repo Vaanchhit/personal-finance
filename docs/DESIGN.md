@@ -16,9 +16,16 @@ Ledger is a tool people open for a minute. Each page answers one question, and e
 3. **Lists, not wide tables.** Nothing may scroll sideways at 375px. A real table goes inside `.scroll`, in a closed section.
 4. **Plain words.** Say what it means to the person ("Not spending"), not how it is stored ("own_transfer").
 5. **Compare like with like.** A month in progress is compared with last month up to the same day (`pace` in `intelligence/analytics.py`).
-6. **One accent.** `--ink` marks actions and the current place. Green is money in. Amber and red are for problems only, always with words.
+6. **Two colours with jobs.** Leaf green (`--ink`) marks actions and the current place. Marigold (`--coin`) belongs to Anna: her, what she suggests, and what waits for an answer. Money in is the lighter green with a plus sign. Red is for problems only, always with words.
 7. **Everything can be undone or corrected**, and an answer shows its result straight away.
 8. **Floor:** text contrast at least 4.5:1, visible keyboard focus, 40px controls, 16px inputs on phones, reduced motion respected.
+
+## Look
+- **Anna** (`components/Anna.tsx`) is the mascot: a coin with the wavy edge of India's old one-anna piece. She appears where the app speaks to you: asking in Review, reacting on Home, answering questions, loading, and empty pages. Never as decoration beside a list, and at most one large Anna on a page.
+- Her face follows the facts. Home uses the same comparison as the sentence beside her (`mood` in `app/page.tsx`).
+- **Type** is Anek Latin, by the Indian type foundry Ek Type, served from our own site because the security rules block outside fonts. Amounts are the biggest thing on a page.
+- **One dark panel** (`--panel`), used for Home's main number and the sign-in page only.
+- Light and dark follow the device. Every colour is a variable at the top of `globals.css`; pages never name a colour themselves.
 
 ## Where these came from
 Ideas adapted from these guides (no code or text copied, nothing installed):

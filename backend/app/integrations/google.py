@@ -4,6 +4,7 @@ Web OAuth: /api/integrations/google/start → Google consent (gmail.readonly,
 offline access) → /callback stores the refresh token Fernet-encrypted in the
 integrations table. The client refreshes short-lived access tokens itself."""
 import base64
+import re
 from datetime import datetime
 from urllib.parse import urlencode
 
@@ -149,10 +150,43 @@ def headers_of(m: dict) -> dict:
 
 
 def sender_address(from_header: str) -> str:
-    s = from_header
-    if "<" in s:
-        s = s.split("<")[-1].rstrip(">")
-    return s.strip().lower()
+    """The one address in a From header, or "" when it is not clearly one address
+    ('<x@evil.com> alerts@bank.in' must never pass for the bank)."""
+    s = from_header.strip()
+    m = re.fullmatch(r"[^<>]*<\s*([^<>\s]+)\s*>", s)
+    address = (m.group(1) if m else s).lower()
+    return address if re.fullmatch(r"[^\s<>@,;\"()]+@[a-z0-9.-]+", address) else ""
+
+
+IN_SPAM = "Gmail marked it as spam, so it wasn’t added"
+UNPROVEN = "Gmail couldn’t confirm who sent it, so it wasn’t added"
+
+
+def doubt_about(m: dict, sender: str) -> str | None:
+    """Anyone can type a bank's address into "From". Gmail checks the sender's
+    signature and writes the verdict at the top; a forged copy can only sit below it."""
+    if "SPAM" in (m.get("labelIds") or []):
+        return IN_SPAM
+    verdict = next((h["value"].lower() for h in m.get("payload", {}).get("headers", [])
+                    if h["name"].lower() == "authentication-results"
+                    and h["value"].strip().lower().startswith("mx.google.com")), None)
+    if verdict is None:         # not delivered over the internet (or the header was not returned)
+        return None
+    dmarc = re.search(r"\bdmarc=(\w+)", verdict)
+    if dmarc and dmarc.group(1) != "none":
+        return None if dmarc.group(1).endswith("pass") else UNPROVEN
+    # the domain publishes no policy: accept a valid signature or server that belongs to it
+    domain = sender.rpartition("@")[2]
+    proven = re.findall(r"\bdkim=pass[^;]*?header\.[id]=@?([a-z0-9.-]+)", verdict) \
+        + re.findall(r"\bspf=pass[^;]*?smtp\.mailfrom=(?:[^\s;@]*@)?([a-z0-9.-]+)", verdict)
+    return None if any(_related(domain, d) for d in proven) else UNPROVEN
+
+
+def _related(a: str, b: str) -> bool:
+    return bool(a and b) and "." in b and "." in a and (a == b or a.endswith("." + b) or b.endswith("." + a))
+
+
+MAX_BODY = 400_000       # characters of one email that are read
 
 
 def _decode(data: str) -> str:
@@ -179,5 +213,6 @@ def to_email_message(m: dict, prefer_html: bool = False) -> EmailMessage:
     h = headers_of(m)
     tz = get_settings().tz
     received = datetime.fromtimestamp(int(m.get("internalDate", 0)) / 1000, tz).replace(tzinfo=None)
-    return EmailMessage(m["id"], sender_address(h.get("from", "")), h.get("subject", ""),
-                        body_of(m.get("payload", {}), prefer_html), received)
+    sender = sender_address(h.get("from", ""))
+    return EmailMessage(m["id"], sender, h.get("subject", ""), body_of(m.get("payload", {}), prefer_html)[:MAX_BODY],
+                        received, doubt_about(m, sender))

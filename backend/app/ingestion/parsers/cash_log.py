@@ -12,6 +12,7 @@ import math
 import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from itertools import islice
 
 from .base import EmailMessage
 from .orders.base import html_to_text
@@ -59,10 +60,10 @@ def matches(msg: EmailMessage) -> bool:
 
 
 def _find_json(body: str) -> dict:
-    text = html_to_text(body).replace("\xa0", " ")
+    text = html_to_text(body[:50_000]).replace("\xa0", " ")
     decoder = json.JSONDecoder(strict=False)        # a wrapped line inside a note is fine
     for t in (text, re.sub("[“”]", '"', text)):
-        for m in re.finditer(r"\{", t):
+        for m in islice(re.finditer(r"\{", t), 40):
             try:
                 found, _ = decoder.raw_decode(t, m.start())
             except ValueError:

@@ -63,9 +63,9 @@ export default function ReviewQueue({ items, error, onReload, onMore }:
         Your contacts aren’t loaded, so friends look like strangers here. <Link href="/people?import=1">Import them once</Link> to
         tell the two apart.</div>}
       {err && <div className="error" role="alert" style={{ marginBottom: 12 }}>{err}</div>}
-      {!first ? <Card><Empty mood="asleep" title="All caught up">New payments that need an answer will show up here.</Empty></Card> :
+      {!first ? <Card><Empty mood={done ? "proud" : "asleep"} title="All caught up">New payments that need an answer will show up here.</Empty></Card> :
         <section className="asking" aria-label="Next payment">
-          <Anna key={first.id} mood="curious" size={132} />
+          <Anna key={first.id} mood={first.amount >= 5000 ? "surprised" : "curious"} size={132} />
           <div className="speech">
             <div className="who"><b className="clip" title={first.counterparty}>{first.counterparty}</b><span>{fmtDate(first.date)}</span></div>
             <div className={`big-amt ${first.direction === "credit" ? "credit" : ""}`}>{amount(first)}</div>

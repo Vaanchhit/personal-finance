@@ -100,7 +100,7 @@ def two(db, user):
 
     def txn(**kw):
         t = Transaction(user_id=user.id, account_id=acct.id, source_type="email", source_id=ev.id,
-                        fingerprint=uuid.uuid4().hex, transaction_date=datetime.now(), amount=777, direction="debit",
+                        fingerprint=uuid.uuid4().hex, transaction_date=datetime.now(), amount=918273.45, direction="debit",
                         raw_description=SECRET, counterparty_name=SECRET, classification_reason=[],
                         category="Food", transaction_type="purchase", accounting_treatment="expense",
                         classification_source="manual", confidence=1.0, **kw)
@@ -108,10 +108,10 @@ def two(db, user):
         db.flush()
         return t
     t, waiting = txn(person_id=p.id), txn(needs_review=True)
-    o = Order(user_id=user.id, merchant=SECRET, order_ref="1", order_time=datetime.now(), total=777, source_id=ev.id)
+    o = Order(user_id=user.id, merchant=SECRET, order_ref="1", order_time=datetime.now(), total=918273.45, source_id=ev.id)
     db.add(o)
     db.flush()
-    rows = [OrderItem(order_id=o.id, user_id=user.id, name=SECRET, normalized_name="x", quantity=1, total_price=777),
+    rows = [OrderItem(order_id=o.id, user_id=user.id, name=SECRET, normalized_name="x", quantity=1, total_price=918273.45),
             Reimbursement(user_id=user.id, person_id=p.id, expense_transaction_id=t.id, amount_expected=5),
             ClassificationRule(user_id=user.id, match_field="counterparty_name", match_value=SECRET),
             Subscription(user_id=user.id, name=SECRET, amount=7, cadence="monthly", detection_source="x"),
@@ -151,7 +151,7 @@ def test_another_user_can_neither_read_nor_change_your_data(client, db, two, mon
                 url = re.sub(r"\{\w+\}", victim_id or "", path)
                 r = client.request(method, url, json=BODY | extra, headers=h,
                                    params={"person_id": person, "include_contacts": "true"} if method == "GET" else None)
-                assert SECRET not in r.text and "777" not in r.text, (method, path)
+                assert SECRET not in r.text and "918273" not in r.text, (method, path)
                 assert r.status_code != 200 or "{" not in path, (method, path, victim_id)
                 tried += 1
     assert tried > 300 and owned(db, victim) == before

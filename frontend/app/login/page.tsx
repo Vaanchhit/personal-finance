@@ -29,7 +29,7 @@ export default function Login() {
 
   return (
     <div className="login">
-      <div className="login-art"><Anna size={210} mood={sent ? "happy" : "calm"} /><p>Every rupee, accounted for.</p></div>
+      <div className="login-art"><Anna size={210} mood={error ? "worried" : sent ? "wink" : busy ? "thinking" : email ? "curious" : "calm"} /><p>Every rupee, accounted for.</p></div>
       <div className="login-form">
         <div className="brand"><Anna size={34} body={false} />Ledger</div>
         {!authEnabled ? (

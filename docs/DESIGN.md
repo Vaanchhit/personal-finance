@@ -22,6 +22,9 @@ Ledger is a tool people open for a minute. Each page answers one question, and e
 
 ## Look
 - **Anna** (`components/Anna.tsx`) is the mascot: a coin with the wavy edge of India's old one-anna piece. She appears where the app speaks to you: asking in Review, reacting on Home, answering questions, loading, and empty pages. Never as decoration beside a list, and at most one large Anna on a page.
+- She has twelve moods (`Mood`). Pages set one that matches what happened: proud when the queue is cleared, confused when she didn't follow a question, worried when something failed. Wink, love and dizzy are only for play.
+- She looks at the pointer, smiles when it reaches her, and reacts to taps. One listener serves every Anna; it is off under reduced motion, and never needed to use the app.
+- Anna may only suggest questions she can answer: `backend/tests/test_assistant.py` asks every one on the page. She says when Ledger has no records for a period, and never answers a topic she doesn't know with a total.
 - Her face follows the facts. Home uses the same comparison as the sentence beside her (`mood` in `app/page.tsx`).
 - **Type** is Anek Latin, by the Indian type foundry Ek Type, served from our own site because the security rules block outside fonts. Amounts are the biggest thing on a page.
 - **One dark panel** (`--panel`), used for Home's main number and the sign-in page only.

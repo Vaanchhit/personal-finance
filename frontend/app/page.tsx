@@ -39,7 +39,7 @@ export default function Home() {
       <section className="hero">
         <div className="hero-top"><div>
           <div className="muted">Spent in {name}</div>
-          <div className="hero-value">{inr(t.net_expenditure)}</div></div>
+          <div className="hero-value" style={{ "--n": inr(t.net_expenditure).length } as React.CSSProperties}>{inr(t.net_expenditure)}</div></div>
           <Anna mood={mood(t.net_expenditure, data.pace)} size={132} /></div>
         <Compare spent={t.net_expenditure} pace={data.pace} previous={data.previous_label} />
         <Pace pace={data.pace} name={name} previous={data.previous_label} />
@@ -78,6 +78,8 @@ export default function Home() {
 function mood(spent: number, pace: any) {
   const was = pace.previous_same_point;
   if (!was) return "calm";
+  if (spent > was * 1.5) return "surprised";
+  if (spent < was * 0.8) return "proud";
   return spent > was * 1.1 ? "worried" : spent < was * 0.95 ? "happy" : "calm";
 }
 

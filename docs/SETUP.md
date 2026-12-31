@@ -16,7 +16,7 @@ file will contain passwords: keep it private and delete it at the end.**
 | Vercel | runs the website and the API | free (Hobby) |
 | Google Cloud | lets Ledger read Gmail (optional) | free |
 | Twilio | the WhatsApp bot (optional) | trial credit, then pay per message |
-| Gemini | AI fallback for unreadable emails (optional) | free tier |
+| Groq or Gemini | AI: "Check my money" and unreadable emails (optional) | free tier |
 
 Allow about 90 minutes. Parts 5, 6 and 7 are optional and can be done later.
 
@@ -278,16 +278,31 @@ check-in is skipped (Settings shows why) — just message the bot, or set up a t
 If webhooks are ever a problem, `TWILIO_MODE=poll` makes the 30-minute tick read replies from Twilio's message
 log instead (slower replies, same result).
 
-## Part 8 — AI fallback (optional)
+## Part 8 — AI (optional)
 
-Without it everything works; emails no parser understands wait in **Settings → Advanced → Emails that couldn’t be read**.
-With it, those formats are read by a small model once and then learned.
+Without it everything works: **Check my money** on the Review page still runs Ledger's own checks, and emails no
+parser understands wait in **Settings → Advanced → Emails that couldn’t be read**.
+With it, **Check my money** also suggests answers for waiting payments (nothing is saved until you tap) and adds short
+insights, and unreadable email formats are read by the model once and then learned.
 
+**An open model (recommended)**
+1. Go to <https://console.groq.com> → **API Keys** → create a key.
+2. On the API project add `LLM_PROVIDER` = `open` and `OPEN_MODEL_KEY` = the key. Redeploy.
+   The model is `openai/gpt-oss-120b` unless you set `OPEN_MODEL`; `OPEN_MODEL_URL` can point to any service that
+   speaks the OpenAI chat format.
+
+**Or Gemini**
 1. Go to <https://aistudio.google.com> → **Get API key** → create a key.
 2. On the API project add `LLM_PROVIDER` = `gemini` and `GEMINI_API_KEY`. Redeploy.
-3. Settings → Advanced → **AI help** shows calls used today (max `LLM_DAILY_CALL_LIMIT`, default 50 per day).
 
-Privacy: before anything is sent, card/account numbers, phone numbers, email addresses, the name in the
+Settings → Advanced → **AI help** shows calls used today (max `LLM_DAILY_CALL_LIMIT`, default 50 per day).
+
+**Ollama on your own computer** works only when Ledger's API runs there too: the online API can't reach your computer.
+To see how good a model is before relying on it, run `scripts/try_model.py` (instructions at the top of the file). It
+uses 15 made-up payments and also prints how often Ledger's own first button is right with no AI.
+
+Privacy: **Check my money** sends up to a handful of waiting payments (amount, time, shop name), a few of your earlier
+answers and this month's totals. People are sent as "person 1", "person 2". For emails, before anything is sent, card/account numbers, phone numbers, email addresses, the name in the
 greeting ("Dear …") and the names of everyone in your **People** list (saved people and imported contacts) are
 masked; masked names are put back on the server. A payee who is *not* in your People list (for example a shop or
 a stranger's name in a UPI alert) can still appear in the text sent.
@@ -302,6 +317,11 @@ use a paid Gemini key or `LLM_PROVIDER=anthropic` with `ANTHROPIC_API_KEY`.
   waiting — payments Ledger isn't sure about. Open one, answer the question, done; your answer can
   become a rule.
 - **Items bought** lists every item from your order emails, linked to the payment.
+- **Flat**: add your flatmates once, and anyone you always pay for the flat (such as househelp). Then tap
+  **For the flat** on a payment to split it. Add what a flatmate paid on the Flat page; it shows what you owe.
+- **Cash**: count what is in your pocket now and then; Ledger shows what wasn't noted. ATM withdrawals and
+  **Bank to cash / Cash to bank** are moves, not spending.
+- **Review → Check my money**: mistakes, money owed and suggested answers, whenever you press it.
 - **People**: import your phone contacts (.vcf or .csv) so UPI transfers are matched to names.
 - **WhatsApp**: reply to check-ins with cash spends ("200 vegetables, 50 chai"); "none" if nothing.
 - **Settings → Gmail → Check now** if you want something to show up immediately.

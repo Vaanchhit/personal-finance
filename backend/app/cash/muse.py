@@ -11,6 +11,7 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from .. import flat
 from ..clock import today_local
 from ..ingestion.parsers.cash_log import CATEGORIES, SENDER, CashItem, CashLog
 from ..models import CashEntry, EmailEvent, Integration, Reimbursement, SyncState, Transaction, TransactionMatch
@@ -92,6 +93,8 @@ def _add(db: Session, user_id, log: CashLog, item: CashItem, when: datetime) -> 
     t.classification_reason = ["You told Muse on WhatsApp"]
     if log.doubt:
         _wait(t, item, log.doubt)
+    else:
+        flat.auto(db, t)
     said = {"amount": item.amount, "category": item.code, "note": item.note}
     db.add(CashEntry(user_id=user_id, transaction_id=t.id, description=label, amount=item.amount, category=category,
                      spent_on=log.day, channel="whatsapp", raw_message=json.dumps({"muse": said})))
@@ -116,6 +119,8 @@ def _remove(db: Session, e: CashEntry) -> None:
         t.classification_source, t.needs_review = SOURCE, True
         t.review_prompt = "Your corrected cash list no longer has this. Keep it?"
         return
+    if t is not None:
+        flat.clear(db, t)
     db.delete(e)
     db.flush()
     if t is not None:
@@ -141,6 +146,7 @@ def apply(db: Session, user_id, log: CashLog, received_at: datetime) -> tuple[bo
             t = db.get(Transaction, old[item].pop(0).transaction_id)
             if t is not None and not log.doubt and (t.classification_source == SOURCE or t.status == REMOVED):
                 _settle(t)
+                flat.auto(db, t)
         else:
             _add(db, user_id, log, item, when)
     for entries in old.values():
@@ -156,7 +162,10 @@ def answer(db: Session, t: Transaction, keep: bool) -> None:
     if not keep and _in_use(db, t):
         raise ValueError("This is split with someone or linked to a ride. Change that first.")
     _settle(t)
-    if not keep:
+    if keep:
+        flat.auto(db, t)
+    else:
+        flat.clear(db, t)
         t.status = REMOVED      # out of every total, and can be undone
 
 
@@ -166,6 +175,7 @@ def ask_again(db: Session, t: Transaction) -> bool:
     item = _key(e) if e else None
     if not item:
         return False
+    flat.clear(db, t)
     t.merchant_id = t.person_id = None
     t.status, t.counterparty_type = "success", "unknown"
     _wait(t, item, "Muse noted this. Is it right?")

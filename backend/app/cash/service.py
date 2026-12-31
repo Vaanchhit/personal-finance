@@ -9,6 +9,7 @@ from statistics import median
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .. import flat
 from ..models import CashEntry, ReminderHistory
 from ..processing.ledger import add_manual
 from .parser import CashItem, is_done, parse_items
@@ -26,6 +27,7 @@ def record_items(db: Session, user_id, items: list[CashItem], spent_on: date, ch
         txn = add_manual(db, user_id, amount=it.amount, direction="debit", when=when,
                          description=f"Cash: {it.description}", source_type="cash" if channel == "dashboard" else "whatsapp",
                          payment_method="cash", category=it.category, subcategory=it.subcategory)
+        flat.auto(db, txn)
         e = CashEntry(user_id=user_id, transaction_id=txn.id, description=it.description, amount=it.amount,
                       category=it.category, spent_on=spent_on, channel=channel, raw_message=raw)
         db.add(e)

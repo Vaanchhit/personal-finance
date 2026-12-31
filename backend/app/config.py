@@ -72,9 +72,13 @@ class Settings(BaseSettings):
     whatsapp_user_number: str = ""         # legacy single-user setting; copied to the owner's profile once
 
     # ---------------------------------------------------------------- LLM fallback (optional)
-    llm_provider: str = "none"             # none | gemini | anthropic
+    llm_provider: str = "none"             # none | open | gemini | anthropic
     llm_daily_call_limit: int = 50         # per user, per local day
     llm_timeout_seconds: float = 25.0
+    # any open model behind an OpenAI-style API: Groq, OpenRouter, Ollama Cloud, or Ollama on your own computer
+    open_model_url: str = "https://api.groq.com/openai/v1"
+    open_model: str = "openai/gpt-oss-120b"
+    open_model_key: str = ""
     gemini_api_key: str = ""
     gemini_model: str = "gemini-flash-latest"
     anthropic_api_key: str = ""

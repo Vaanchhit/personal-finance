@@ -66,7 +66,7 @@ flowchart LR
 | `backend/app/purchases/` | Orders and items persistence, item categorisation, item analytics |
 | `backend/app/matching/` | Receipt↔debit and order↔debit reconciliation |
 | `backend/app/people/` | vCard/CSV import, dedupe/merge, fuzzy name similarity |
-| `backend/app/llm/` | Providers (none/gemini/anthropic over httpx), redaction, cache, daily cap, learned templates, typed extractors |
+| `backend/app/llm/` | Providers (none/open/gemini/anthropic over httpx), redaction, cache, daily cap, learned templates, typed extractors |
 | `backend/app/cash/muse.py` | Daily cash log emailed as JSON by a Muse assistant (format: `ingestion/parsers/cash_log.py`): address confirmed once, each email replaces its day, doubts go to review |
 | `backend/app/cash/` | WhatsApp conversation (regex first, LLM fallback), Twilio/Meta transports, adaptive check-ins |
 | `frontend/lib/supabase.ts`, `components/AuthGate.tsx` | Session handling; every page except `/login` requires a session when Supabase env vars are set |
@@ -164,6 +164,18 @@ Candidates: successful email/statement debits not already linked to an order, in
 - **Dev mode** (`AUTH_MODE=dev`, no sign-in) must be set explicitly (the default is `supabase`) and refuses to
   serve on Vercel or with any non-SQLite database.
 - **PATs** can read and write ledger data but cannot create PATs, connect Gmail or change the profile.
+
+## Flat, pocket and check-up
+
+- **Flat** (`app/flat.py`): shared costs live in their own account (`payment_method = 'flat'`). A bank payment for the
+  flat keeps its full amount (`flat_expense`); a hidden credit (`flat_share`) takes off the flatmates' part, so
+  spending totals show only your share. What a flatmate paid is a `flat_share` debit for your share. Settling is
+  `flat_settlement`, never spending. Who took part is stored with each payment, so a later move-in changes nothing old.
+- **Pocket** (`app/cash/wallet.py`): last count plus every cash move since. A noted bank/cash move gives way to the
+  bank's own record of it, so it is counted once.
+- **Check-up** (`app/assistant/checkup.py`, `POST /api/checkup`): plain checks first, then one optional model call.
+  The model may only pick from a payment's real buttons. A suggestion is "sure" only if the model and Ledger's own
+  ranking agree, and an insight is dropped unless every figure in it is one Ledger worked out. It never saves.
 
 ## LLM cost and privacy controls (`app/llm/`)
 

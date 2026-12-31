@@ -6,8 +6,8 @@ import Anna from "./Anna";
 import { Card, Empty, Loading } from "./ui";
 import type { Txn } from "./Transactions";
 
-type Option = { id: string; label: string; why: string | null; needs: "people" | null };
-type Item = Txn & { suggest: { question: string; highlight: boolean; options: Option[] } };
+type Option = { id: string; label: string; why: string | null; needs: "people" | "flatmate" | null };
+type Item = Txn & { suggest: { question: string; highlight: boolean; options: Option[]; more: Option[] } };
 type Done = { id: string; text: string; also: number };
 
 /** One tap per payment. The server ranks the buttons (backend classification/suggest.py). */
@@ -15,6 +15,8 @@ export default function ReviewQueue({ items, error, onReload, onMore }:
   { items: Item[] | null; error: string | null; onReload: () => void; onMore: (id: string) => void }) {
   const [hidden, setHidden] = useState<Set<string>>(new Set());   // answered; gone before the reload confirms it
   const [splitting, setSplitting] = useState<string | null>(null);
+  const [wide, setWide] = useState<string | null>(null);          // showing every button
+  const [settling, setSettling] = useState<{ id: string; o: Option } | null>(null);
   const [done, setDone] = useState<Done | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const { data: people } = useApi<any[]>("/people?include_contacts=true");
@@ -27,11 +29,11 @@ export default function ReviewQueue({ items, error, onReload, onMore }:
 
   const show = (id: string) => setHidden((h) => { const n = new Set(h); n.delete(id); return n; });
 
-  async function answer(t: Item, o: Option, split_with: string[] = []) {
-    setErr(null); setSplitting(null);
+  async function answer(t: Item, o: Option, split_with: string[] = [], flatmate?: string) {
+    setErr(null); setSplitting(null); setSettling(null); setWide(null);
     setHidden((h) => new Set(h).add(t.id));
     try {
-      const r = await api(`/transactions/${t.id}/resolve`, { method: "POST", body: JSON.stringify({ option: o.id, split_with }) });
+      const r = await api(`/transactions/${t.id}/resolve`, { method: "POST", body: JSON.stringify({ option: o.id, split_with, flatmate }) });
       const label = o.id === "accept" ? (r.transaction.subcategory ?? r.transaction.category) : o.label;
       setDone({ id: t.id, text: `${inr(t.amount, true)} ${t.counterparty} → ${label}`, also: r.also_resolved });
       onReload();
@@ -46,14 +48,19 @@ export default function ReviewQueue({ items, error, onReload, onMore }:
   if (!items) return <Card flush><Loading error={error} /></Card>;
   const rows = items.filter((t) => !hidden.has(t.id));
   const [first, ...rest] = rows;
-  const choices = (t: Item) => splitting === t.id
+  const tap = (t: Item, o: Option) => o.needs === "people" ? setSplitting(t.id) : o.needs === "flatmate" ? setSettling({ id: t.id, o }) : answer(t, o);
+  const all = (t: Item) => [...t.suggest.options, ...(wide === t.id ? t.suggest.more : [])];
+  const choices = (t: Item) => settling?.id === t.id
+    ? <Flatmates label={t.direction === "debit" ? "Who did you pay?" : "Who paid you?"} onPick={(id) => answer(t, settling.o, [], id)} onCancel={() => setSettling(null)} />
+    : splitting === t.id
     ? <Split t={t} people={people ?? []} onCancel={() => setSplitting(null)}
-        onSave={(names) => answer(t, t.suggest.options.find((o) => o.needs === "people")!, names)} />
+        onSave={(names) => answer(t, all(t).concat(t.suggest.more).find((o) => o.needs === "people")!, names)} />
     : <div className="chips">
-        {t.suggest.options.map((o, i) => (
+        {all(t).map((o, i) => (
           <button key={o.id} title={o.why ?? undefined} className={`chip ${i === 0 && t.suggest.highlight ? "likely" : ""}`}
-            onClick={() => o.needs === "people" ? setSplitting(t.id) : answer(t, o)}>{o.label}</button>))}
-        <button className="chip more" onClick={() => onMore(t.id)}>More…</button>
+            onClick={() => tap(t, o)}>{o.label}</button>))}
+        {wide === t.id ? <button className="chip more" onClick={() => onMore(t.id)}>Something else…</button>
+          : <button className="chip more" aria-expanded={false} onClick={() => setWide(t.id)}>More…</button>}
       </div>;
   const amount = (t: Item) => `${t.direction === "credit" ? "+" : ""}${inr(t.amount, true)}`;
   const noContacts = people && !people.some((p) => p.source === "contacts");
@@ -87,6 +94,13 @@ export default function ReviewQueue({ items, error, onReload, onMore }:
       </div>}
     </>
   );
+}
+
+function Flatmates({ label, onPick, onCancel }: { label: string; onPick: (id: string) => void; onCancel: () => void }) {
+  const { data } = useApi<any>("/flat");
+  return <div style={{ marginTop: 10 }}><div className="sub">{label}</div><div className="chips">
+    {(data?.people ?? []).map((p: any) => <button key={p.id} className="chip" onClick={() => onPick(p.id)}>{p.name}</button>)}
+    <button className="chip more" onClick={onCancel}>Cancel</button></div></div>;
 }
 
 function Split({ t, people, onSave, onCancel }: { t: Item; people: any[]; onSave: (names: string[]) => void; onCancel: () => void }) {

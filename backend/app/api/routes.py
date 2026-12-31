@@ -5,13 +5,15 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
+from .. import flat
+from ..assistant import checkup
 from ..assistant.engine import answer
 from ..cash import conversation, muse
 from ..cash import service as cash
-from ..cash import twilio, whatsapp
+from ..cash import twilio, wallet, whatsapp
 from ..cash.parser import CashItem, categorise, parse_items
 from ..classification import learn, suggest
 from ..classification.catalogue import CATEGORIES, FIXED_CATEGORIES
@@ -47,6 +49,9 @@ TREATMENT_FOR_TYPE = {
     ("gift", "credit"): "income", ("transfer", "credit"): "income", ("own_transfer", "debit"): "asset_movement",
     ("own_transfer", "credit"): "asset_movement", ("investment", "debit"): "asset_movement",
     ("investment", "credit"): "asset_movement", ("cash_withdrawal", "debit"): "asset_movement",
+    ("cash_deposit", "credit"): "asset_movement",
+    (flat.EXPENSE, "debit"): "expense",
+    (flat.SETTLEMENT, "debit"): "liability_movement", (flat.SETTLEMENT, "credit"): "asset_movement",
     ("loan", "debit"): "asset_movement",            # you lent money: a receivable, not spend
     ("loan", "credit"): "liability_movement",       # you borrowed: a liability, not income
     ("loan_repayment", "credit"): "asset_movement",  # a friend repaid you
@@ -101,7 +106,8 @@ def list_transactions(search: str | None = None, category: str | None = None, di
                       month: Month = None, needs_review: bool | None = None, person_id: UUID | None = None,
                       treatment: str | None = None, limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0, le=1_000_000),
                       db: Session = Depends(get_db), user: User = Depends(current_user)):
-    q = select(Transaction).where(Transaction.user_id == user.id)
+    q = select(Transaction).where(Transaction.user_id == user.id,       # flatmates' part belongs to its payment
+                                  ~((Transaction.transaction_type == flat.SHARE) & (Transaction.direction == "credit")))
     if search:
         like = f"%{search.lower()}%"
         q = q.outerjoin(Merchant, Transaction.merchant_id == Merchant.id).outerjoin(
@@ -147,6 +153,12 @@ def get_transaction(txn_id: UUID, db: Session = Depends(get_db), user: User = De
                               "status": r.status} for r in reims]
     received = sum(r.amount_received for r in reims if r.expense_transaction_id == t.id)
     out["net_cost"] = round(t.amount - received, 2) if t.accounting_treatment == "expense" else None
+    if t.transaction_type == flat.EXPENSE:
+        note = state.get(db, user.id, f"{flat.ITEM}{t.id}")
+        others = note.get("each", 0) * len(note.get("with", []))
+        out["flat"] = {"your_share": round(t.amount - others, 2), "ways": len(note.get("with", [])) + 1}
+        out["net_cost"] = None
+    out["flat_ready"] = t.direction == "debit" and t.payment_method != flat.METHOD and bool(flat.members(db, user.id))
     if t.related_transaction_id:
         rel = db.get(Transaction, t.related_transaction_id)
         out["related"] = S.txn(rel) if rel else None
@@ -205,6 +217,8 @@ def correct_transaction(txn_id: UUID, body: Correction, db: Session = Depends(ge
 
 def _correct(db: Session, user: User, t: Transaction, body: Correction) -> ClassificationRule | None:
     """Write the user's answer onto the transaction (not committed)."""
+    if t.payment_method == flat.METHOD:
+        raise HTTPException(409, "A flatmate paid this. Delete it and add it again on the Flat page.")
     before = f"{t.category or 'uncategorised'} / {t.transaction_type}"
     if body.new_person_name:
         p = _get_or_create_person(db, user, body.new_person_name)
@@ -221,9 +235,11 @@ def _correct(db: Session, user: User, t: Transaction, body: Correction) -> Class
         (t.transaction_type, t.direction), t.accounting_treatment)
     if body.category is not None:
         t.category, t.subcategory = body.category or None, body.subcategory
-    elif t.transaction_type in ("own_transfer", "card_bill_payment", "cash_withdrawal", "loan", "loan_repayment"):
+    elif t.transaction_type in ("own_transfer", "card_bill_payment", "cash_withdrawal", "cash_deposit", "loan",
+                                "loan_repayment", flat.SETTLEMENT):
         t.category, t.subcategory = "Transfers", {"own_transfer": "Own account", "card_bill_payment": "Card bill",
-                                                  "cash_withdrawal": "Cash withdrawal"}.get(t.transaction_type, "People")
+                                                  "cash_withdrawal": "Cash withdrawal",
+                                                  "cash_deposit": "Cash deposit", flat.SETTLEMENT: "Flat"}.get(t.transaction_type, "People")
     elif t.transaction_type == "investment":
         t.category, t.subcategory = "Investments", t.subcategory
     elif t.transaction_type == "cashback":
@@ -238,6 +254,8 @@ def _correct(db: Session, user: User, t: Transaction, body: Correction) -> Class
     # reimbursement: inherits the category of the expense it reduces
     if t.transaction_type == "reimbursement" and body.expense_transaction_id:
         exp = _get_txn(db, user, body.expense_transaction_id)
+        if exp.transaction_type in (flat.EXPENSE, flat.SHARE):
+            raise HTTPException(409, "That was for the flat, so choose “Settling the flat” instead")
         t.category, t.subcategory = exp.category, exp.subcategory
         t.related_transaction_id = exp.id
         _apply_reimbursement(db, user, t, exp)
@@ -255,7 +273,7 @@ def _correct(db: Session, user: User, t: Transaction, body: Correction) -> Class
         else:
             db.add(Reimbursement(user_id=user.id, expense_transaction_id=t.id, person_id=pid,
                                  amount_expected=share.amount))
-    if body.shared_with and t.transaction_type == "purchase":
+    if body.shared_with and t.transaction_type in ("purchase", flat.EXPENSE):
         t.transaction_type = "shared_expense"
 
     t.fixed_or_variable = (("fixed" if t.category in FIXED_CATEGORIES else "variable")
@@ -266,6 +284,21 @@ def _correct(db: Session, user: User, t: Transaction, body: Correction) -> Class
     t.classification_source, t.confidence = "manual", 1.0
     t.needs_review, t.review_prompt = False, None
     t.classification_reason = [f"Corrected by you on {today_local():%d %b %Y} (was {before})"]
+    if t.transaction_type == flat.SETTLEMENT and not t.person_id:
+        raise HTTPException(422, "Which flatmate was this with?")
+    if t.transaction_type == flat.EXPENSE:
+        if db.scalar(select(Reimbursement.id).where(Reimbursement.expense_transaction_id == t.id).limit(1)):
+            raise HTTPException(409, "This is already split with someone. Undo that first.")
+        try:
+            flat.split(db, t)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+    else:
+        flat.clear(db, t)
+    if t.related_transaction_id:        # this refund now counts, or no longer does
+        db.flush()
+        flat.refresh(db, db.get(Transaction, t.related_transaction_id))
+    wallet.sync_noted(db, t)
 
     return _rule_from(db, user, t) if body.create_rule else None
 
@@ -273,6 +306,7 @@ def _correct(db: Session, user: User, t: Transaction, body: Correction) -> Class
 class Resolve(BaseModel):
     option: str = Field(max_length=60)
     split_with: list[str] = Field(default_factory=list, max_length=30)   # names; the bill is split equally
+    flatmate: UUID | None = None        # settling the flat: with whom
 
 
 @router.post("/transactions/{txn_id}/resolve")
@@ -311,6 +345,14 @@ def resolve(txn_id: UUID, body: Resolve, db: Session = Depends(get_db), user: Us
         if o.type == "refund":
             c.category, c.subcategory = ("Other", "Uncategorised") if t.category in (None, "Transfers") else (
                 t.category, t.subcategory)
+        if o.type == flat.EXPENSE:
+            c.category, c.subcategory = ("Housing", "Household") if t.category in (None, "Transfers", "Other") else (
+                t.category, t.subcategory)
+        if o.type == flat.SETTLEMENT:
+            mates = {p.id for p in flat.members(db, user.id)}
+            c.person_id = body.flatmate or (t.person_id if t.person_id in mates else None)
+            if c.person_id is None:
+                raise HTTPException(422, "Which flatmate was this with?")
         if o.type == "shared_expense" and t.category not in (None, "Transfers"):
             c.category, c.subcategory = t.category, t.subcategory
         if o.merchant:
@@ -364,6 +406,7 @@ def reopen(txn_id: UUID, db: Session = Depends(get_db), user: User = Depends(cur
             db.delete(r)
         else:
             raise HTTPException(409, "Someone has already paid you back for this. Edit it instead.")
+    flat.clear(db, t)
     if cash_entry:
         if not muse.ask_again(db, t):
             raise HTTPException(409, "Only an answered bank transaction can be undone")
@@ -375,6 +418,7 @@ def reopen(txn_id: UUID, db: Session = Depends(get_db), user: User = Depends(cur
     db.flush()
     apply_classification(db, t)
     t.needs_review = True
+    wallet.sync_noted(db, t)
     if t.counterparty_name:
         recheck(db, user.id, t.counterparty_name)       # answers copied from this one are asked again
         t.needs_review = True
@@ -484,7 +528,8 @@ def review_queue(db: Session = Depends(get_db), user: User = Depends(current_use
     names = db.scalars(select(Transaction.counterparty_name).where(
         Transaction.user_id == user.id, Transaction.direction == "debit")).all()
     payees = Counter(learn.name_key(n) for n in names)
-    return [{**S.txn(t), "suggest": suggest.suggest(t, past, payees)} for t in rows]
+    owes = flat.balances(db, user.id) if flat.members(db, user.id) else {}
+    return [{**S.txn(t), "suggest": suggest.suggest(t, past, payees, owes)} for t in rows]
 
 
 @router.post("/review/recheck")
@@ -513,6 +558,21 @@ def create_manual(body: ManualTxn, db: Session = Depends(get_db), user: User = D
                    subcategory=body.subcategory, transaction_type=body.transaction_type)
     db.commit()
     return S.txn(t, detail=True)
+
+
+@router.delete("/transactions/{txn_id}")
+def delete_manual(txn_id: UUID, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Only what you typed in yourself. A bank's record is never deleted."""
+    t = _get_txn(db, user, txn_id)
+    if t.source_type not in ("manual", "cash") or (t.transaction_type == flat.SHARE and t.direction == "credit"):
+        raise HTTPException(409, "Only something you added yourself can be deleted")
+    if muse._in_use(db, t) or db.scalar(select(Order.id).where(Order.transaction_id == t.id)):
+        raise HTTPException(409, "This is split with someone or linked to a receipt. Change that first.")
+    flat.clear(db, t)
+    db.execute(delete(CashEntry).where(CashEntry.transaction_id == t.id))
+    db.delete(t)
+    db.commit()
+    return {"ok": True}
 
 
 # ----------------------------------------------------------------- analytics
@@ -748,9 +808,10 @@ def cash_overview(db: Session = Depends(get_db), user: User = Depends(current_us
     history = db.scalars(select(ReminderHistory).where(ReminderHistory.user_id == user.id)
                          .order_by(ReminderHistory.sent_at.desc()).limit(20)).all()
     s, e = A.month_bounds()
-    withdrawals = db.scalar(select(func.coalesce(func.sum(Transaction.amount), 0)).where(
-        Transaction.user_id == user.id, Transaction.transaction_type == "cash_withdrawal",
-        Transaction.transaction_date.between(s, e)))
+    moved = {kind: float(db.scalar(select(func.coalesce(func.sum(Transaction.amount), 0)).where(
+        Transaction.user_id == user.id, Transaction.transaction_type == kind, Transaction.status == "success",
+        Transaction.transaction_date.between(s, e)))) for kind in (wallet.OUT, wallet.IN)}
+    withdrawals = moved[wallet.OUT] - moved[wallet.IN]
     reported = sum(x.amount for x in entries if s.date() <= x.spent_on <= e.date())
     schedule = cash.due_reminder(db, user.id)
     db.commit()
@@ -758,7 +819,8 @@ def cash_overview(db: Session = Depends(get_db), user: User = Depends(current_us
         "entries": [{"id": str(x.id), "description": x.description, "amount": x.amount, "category": x.category,
                      "spent_on": x.spent_on.isoformat(), "channel": x.channel, "needs_review": bool(ask)}
                     for x, ask in rows],
-        "month": {"withdrawn": withdrawals, "reported": round(reported, 2),
+        "wallet": wallet.expected(db, user.id),
+        "month": {"withdrawn": moved[wallet.OUT], "deposited": moved[wallet.IN], "reported": round(reported, 2),
                   "unaccounted": round(max(withdrawals - reported, 0), 2)},
         "muse": muse.overview(db, user.id),
         "reminders": {**schedule, "whatsapp_configured": bool(user.whatsapp_number) and
@@ -783,6 +845,40 @@ def add_cash(body: CashIn, db: Session = Depends(get_db), user: User = Depends(c
     db.commit()
     return {"recorded": [{"description": e.description, "amount": e.amount, "category": e.category} for e in entries],
             "total": sum(e.amount for e in entries)}
+
+
+class MoveIn(BaseModel):
+    to_cash: bool
+    amount: float = Field(gt=0, lt=1e8)
+    on: date | None = None
+
+
+@router.post("/cash/move")
+def cash_move(body: MoveIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Bank to pocket, or pocket to bank. Your own money moving: never spending or income."""
+    when = now_local() if body.on in (None, today_local()) else datetime.combine(body.on, datetime.min.time()).replace(hour=12)
+    try:
+        t = wallet.move(db, user.id, to_cash=body.to_cash, amount=round(body.amount, 2), when=when)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    db.commit()
+    return S.txn(t)
+
+
+class CountIn(BaseModel):
+    amount: float = Field(ge=0, lt=1e8)
+    note_gap: bool = False      # record the missing cash as spent
+
+
+@router.post("/cash/count")
+def cash_count(body: CountIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    was = wallet.expected(db, user.id)
+    gap = round(was["amount"] - body.amount, 2) if was else 0
+    if body.note_gap and gap > 0:
+        cash.record_items(db, user.id, [CashItem("Cash I didn’t note", gap, "Other", "Uncategorised")], today_local(), "dashboard")
+    wallet.set_count(db, user.id, body.amount)
+    db.commit()
+    return {"wallet": wallet.expected(db, user.id), "gap": gap}
 
 
 class MuseIn(BaseModel):
@@ -838,6 +934,13 @@ class Ask(BaseModel):
 def ask(body: Ask, db: Session = Depends(get_db), user: User = Depends(current_user)):
     out = answer(db, user.id, body.question)
     db.commit()   # LLM fallback bookkeeping, if it ran
+    return out
+
+
+@router.post("/checkup")
+def check_my_money(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    out = checkup.run(db, user.id)
+    db.commit()     # the call log and daily cap
     return out
 
 

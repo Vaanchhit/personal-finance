@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .api.account_routes import router as account_router
+from .api.flat_routes import router as flat_router
 from .api.public_routes import router as public_router
 from .api.purchases_routes import router as purchases_router
 from .api.routes import router
@@ -29,6 +30,7 @@ app.include_router(router)
 app.include_router(purchases_router)
 app.include_router(account_router)
 app.include_router(sync_router)
+app.include_router(flat_router)
 app.include_router(public_router)
 
 

@@ -70,7 +70,9 @@ export default function Cash() {
             {err && <div className="error" role="alert">{err}</div>}
           </form>
         </Card>
-        <Card title="This month"><Facts items={[{ label: "Taken from ATMs", value: inr(data.month.withdrawn) }, { label: "Noted down", value: inr(data.month.reported) },
+        <Wallet wallet={data.wallet} onChanged={() => { reload(); ledgerChanged(); }} />
+        <Card title="This month"><Facts items={[{ label: "Taken out", value: inr(data.month.withdrawn) },
+          ...(data.month.deposited > 0 ? [{ label: "Paid into the bank", value: inr(data.month.deposited) }] : []), { label: "Noted down", value: inr(data.month.reported) },
           { label: "Not noted yet", value: inr(data.month.unaccounted) }]} />
           {unknown.length > 0 && <p className="sub" style={{ marginTop: 12 }}>No answer for {unknown.slice(0, 4).map((d) => fmtDate(d.date)).join(", ")}
             {unknown.length > 4 && ` and ${unknown.length - 4} more`}. Spent cash then? Tell Muse, and it will be added.</p>}</Card>
@@ -102,5 +104,42 @@ export default function Cash() {
         </More>
       </div>
     </>
+  );
+}
+
+/** What should be in your pocket, counting it, and money moved between bank and cash. */
+function Wallet({ wallet, onChanged }: { wallet: { amount: number; counted_at: string } | null; onChanged: () => void }) {
+  const [mode, setMode] = useState<"count" | "to_cash" | "to_bank" | null>(null);
+  const [text, setText] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const n = Number(text), ok = text !== "" && n >= 0 && (mode === "count" || n > 0);
+  const gap = mode === "count" && ok && wallet ? Math.round((wallet.amount - n) * 100) / 100 : 0;
+  const pick = (m: typeof mode) => { setMode(mode === m ? null : m); setText(""); setErr(null); };
+  async function save(path: string, body: object) {
+    setErr(null);
+    try { await api(path, { method: "POST", body: JSON.stringify(body) }); setMode(null); setText(""); onChanged(); }
+    catch (e: any) { setErr(e.message); }
+  }
+  return (
+    <Card title="In your pocket">
+      {wallet ? <Facts items={[{ label: "Should be about", value: inr(wallet.amount), note: `counted ${fmtDate(wallet.counted_at)}, then every move since` }]} /> :
+        <p className="sub" style={{ marginTop: 0 }}>Count your cash once, and Ledger will tell you when something wasn’t noted.</p>}
+      <div className="chips">
+        <button className="chip" aria-pressed={mode === "count"} onClick={() => pick("count")}>Count my cash</button>
+        <button className="chip" aria-pressed={mode === "to_cash"} onClick={() => pick("to_cash")}>Bank to cash</button>
+        <button className="chip" aria-pressed={mode === "to_bank"} onClick={() => pick("to_bank")}>Cash to bank</button>
+      </div>
+      {mode && <form className="stack" style={{ marginTop: 16 }} onSubmit={(e) => { e.preventDefault(); if (ok) save(mode === "count" ? "/cash/count" : "/cash/move", mode === "count" ? { amount: n } : { to_cash: mode === "to_cash", amount: n }); }}>
+        <label className="field" style={{ maxWidth: 240 }}>{mode === "count" ? "How much do you have right now?" : mode === "to_cash" ? "How much did you take out?" : "How much did you pay in?"}
+          <input className="input" autoFocus inputMode="decimal" autoComplete="off" placeholder="₹" value={text} onChange={(e) => setText(e.target.value.replace(/[^\d.]/g, ""))} /></label>
+        {mode !== "count" && <p className="sub" style={{ margin: 0 }}>Not counted as spending or income. If your bank emails about it too, it’s only counted once.</p>}
+        {gap >= 1 && <p style={{ margin: 0 }}>That’s <b>{inr(gap)}</b> less than expected, so some spending wasn’t noted.</p>}
+        {gap <= -1 && <p style={{ margin: 0 }}>That’s <b>{inr(-gap)}</b> more than expected.</p>}
+        <div className="row">
+          {gap >= 1 && <button type="button" className="btn primary" onClick={() => save("/cash/count", { amount: n, note_gap: true })}>Note {inr(gap)} as spent</button>}
+          <button className={`btn ${gap >= 1 ? "" : "primary"}`} disabled={!ok}>{gap >= 1 ? "Just save the count" : "Save"}</button></div>
+      </form>}
+      {err && <div className="error" role="alert" style={{ marginTop: 12 }}>{err}</div>}
+    </Card>
   );
 }

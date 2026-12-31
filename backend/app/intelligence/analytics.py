@@ -3,7 +3,8 @@ these functions so 'expenditure' means the same thing everywhere:
 
   gross expenditure = successful debits whose accounting treatment is 'expense'
   reductions        = refunds + reimbursements (credits treated 'expense_reduction')
-  net expenditure   = gross − reductions
+  flatmates' share  = their part of what you paid for the flat (app/flat.py)
+  net expenditure   = gross − reductions − flatmates' share
   income            = credits treated 'income'
 Transfers, investments, card-bill payments, ATM withdrawals, reversals and
 failed payments are never expenditure."""
@@ -56,12 +57,13 @@ def is_income(t: Transaction) -> bool:
 def totals(txns: list[Transaction]) -> dict:
     gross = sum(t.amount for t in txns if is_expense(t))
     refunds = sum(t.amount for t in txns if is_reduction(t) and t.transaction_type == "refund")
-    reimb = sum(t.amount for t in txns if is_reduction(t) and t.transaction_type != "refund")
+    reimb = sum(t.amount for t in txns if is_reduction(t) and t.transaction_type not in ("refund", "flat_share"))
+    flatmates = sum(t.amount for t in txns if is_reduction(t) and t.transaction_type == "flat_share")
     income = sum(t.amount for t in txns if is_income(t))
     fixed = sum(t.amount for t in txns if is_expense(t) and t.fixed_or_variable == "fixed")
-    net = gross - refunds - reimb
+    net = gross - refunds - reimb - flatmates
     return {"gross_expenditure": round(gross, 2), "refunds": round(refunds, 2),
-            "reimbursements": round(reimb, 2), "net_expenditure": round(net, 2),
+            "reimbursements": round(reimb, 2), "flatmates_share": round(flatmates, 2), "net_expenditure": round(net, 2),
             "income": round(income, 2), "savings": round(income - net, 2),
             "fixed": round(fixed, 2), "variable": round(gross - fixed, 2),
             "unreviewed": sum(1 for t in txns if t.needs_review)}

@@ -8,13 +8,14 @@ from datetime import datetime, timedelta
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
+from .. import flat
 from ..classification.engine import apply_classification
 from ..ingestion.parsers.base import ParsedTransaction
 from ..models import Account, Transaction
 from ..sync import state
 
 INSTITUTION_NAMES = {"kotak": "Kotak Bank", "hdfc": "HDFC Bank", "icici": "ICICI Bank", "sbi": "SBI", "axis": "Axis Bank",
-                     "unknown": "Unknown bank", "cash": "Cash"}
+                     "unknown": "Unknown bank", "cash": "Cash", "flat": "Flat"}
 
 
 def normalise_counterparty(value: str | None) -> str | None:
@@ -89,6 +90,7 @@ def _link_reversal(db: Session, t: Transaction) -> None:
     t.needs_review = original is None
     if original:
         original.status = "reversed"
+        flat.clear(db, original)
         t.related_transaction_id = original.id
         t.classification_reason = [f"Bank marked this credit as a reversal of the {original.amount:,.0f} "
                                    f"debit on {original.transaction_date:%d %b}; both are excluded from spend"]
@@ -107,6 +109,8 @@ def _link_refund(db: Session, t: Transaction) -> None:
         Transaction.transaction_date <= t.transaction_date).order_by(Transaction.transaction_date.desc()))
     if original:
         t.related_transaction_id = original.id
+        db.flush()
+        flat.refresh(db, original)
         t.classification_reason = list(t.classification_reason) + [
             f"Linked to the original {original.amount:,.0f} purchase on {original.transaction_date:%d %b}"]
 
@@ -147,6 +151,8 @@ def ingest_parsed(db: Session, user_id: uuid.UUID, p: ParsedTransaction, source_
         if "autopay" in p.hints and t.transaction_type in ("purchase", "unknown"):
             t.payment_method = "autopay"
         _link_refund(db, t)
+        from ..cash.wallet import sync_noted
+        sync_noted(db, t)
     db.flush()
     return t, True
 

@@ -28,9 +28,11 @@ AMOUNT_SLACK = 1.5          # how far outside the past amounts still counts as u
 HISTORY_LIMIT = 1000
 
 # Need a second fact each time (which bill, who owes what), so never automatic.
-ALWAYS_ASK = {"reimbursement", "shared_expense", "loan", "loan_repayment", "unknown"}
+ALWAYS_ASK = {"reimbursement", "shared_expense", "loan", "loan_repayment", "flat_expense", "flat_settlement",
+              "cash_withdrawal", "cash_deposit", "unknown"}
 # One meaning whatever the category.
-_TYPE_ONLY = {"reimbursement", "shared_expense", "loan", "loan_repayment", "own_transfer", "gift", "transfer"}
+_TYPE_ONLY = {"reimbursement", "shared_expense", "loan", "loan_repayment", "own_transfer", "gift", "transfer",
+              "flat_expense", "flat_settlement", "cash_withdrawal", "cash_deposit"}
 
 WEIGHTS = {"payee": 0.60, "amount": 0.20, "kind": 0.10, "time": 0.06, "weekend": 0.04}
 # A UPI ID collected through a payment gateway ('shop.payu@axisbank') belongs to a business.

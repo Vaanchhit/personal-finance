@@ -50,6 +50,7 @@ export default function Home() {
           { label: t.savings < 0 ? "Spent beyond income" : "Left over", value: inr(Math.abs(t.savings)) },
           { label: "Regular payments", value: inr(data.recurring.monthly), note: "a month" },
           ...(back > 0 ? [{ label: "Came back to you", value: inr(back), note: "already taken off" }] : []),
+          ...(t.flatmates_share > 0 ? [{ label: "Flatmates’ share", value: inr(t.flatmates_share), note: "not your spending" }] : []),
         ]} />
       </Card>
       {!empty && <Setup />}
@@ -59,7 +60,7 @@ export default function Home() {
           <HBars rows={data.categories.slice(0, 6)} value={(c) => c.net} label={(c) => c.name}
             href={(c) => `/transactions?category=${encodeURIComponent(c.name)}&month=${month}`} />
         </Card>
-        <Card title="Worth knowing">
+        <Card title="Worth knowing" extra={<Link className="link" href="/review">Check my money</Link>}>
           {notes.length === 0 ? <div className="muted">Nothing unusual this month.</div> :
             <ul className="notes">{notes.map((i: any) => <li key={i.id}>{i.message}</li>)}</ul>}
         </Card>

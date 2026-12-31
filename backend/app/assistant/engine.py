@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .. import flat
 from ..classification.catalogue import CATEGORIES
 from ..intelligence.analytics import (by_category, by_merchant, is_expense, is_income, ledger, month_bounds,
                                       monthly_series, shift_month, totals)
@@ -158,6 +159,9 @@ def _owed(db: Session, user_id, now: datetime) -> dict:
         if t.transaction_type in ("loan", "loan_repayment"):
             n = names.get(t.person_id) or t.counterparty_name or "Someone"
             net[n] = net.get(n, 0) + (t.amount if t.direction == "debit" else -t.amount)
+    for pid, v in flat.balances(db, user_id, now).items():
+        n = next((x for i, x in names.items() if str(i) == pid), "Someone")
+        net[n] = net.get(n, 0) + v
     rows = sorted(({"person": n, "owes_you": round(v, 2)} for n, v in net.items() if abs(v) >= 1), key=lambda x: -x["owes_you"])
     owed, owe = [x for x in rows if x["owes_you"] > 0], [x for x in rows if x["owes_you"] < 0]
     parts = []
@@ -168,12 +172,23 @@ def _owed(db: Session, user_id, now: datetime) -> dict:
     return {"answer": " ".join(parts) or "Everything is settled: no one owes you, and you owe no one.", "intent": "owed", "data": rows}
 
 
+def _flat(db: Session, user_id, s: datetime, e: datetime, label: str) -> dict:
+    v = flat.overview(db, user_id, s, e)
+    if not v["members"]:
+        return {"answer": "Your flat isn't set up yet. Add your flatmates on the Flat page.", "intent": "flat", "data": None}
+    m, net = v["month"], v["net"]
+    text = f"The flat cost {_inr(m['flat_total'])} {_when(label)}, and your share is {_inr(m['your_share'])}."
+    text += f" Overall you owe your flatmates {_inr(-net)}." if net <= -1 else \
+        f" Overall your flatmates owe you {_inr(net)}." if net >= 1 else " You're all even."
+    return {"answer": text, "intent": "flat", "data": [{"person": p["name"], "owes_you": p["owes_you"]} for p in v["people"]]}
+
+
 def answer(db: Session, user_id, question: str, now: datetime | None = None) -> dict:
     """The answer, plus an honest word when the question reaches back before Ledger's first record."""
     now = now or now_local()
     out = _answer(db, user_id, question, now)
     period = _months_in(question, now)
-    if not period or out["intent"] in ("unknown", "llm_fallback", "budget", "upcoming_recurring", "category_growth", "owed", "review_count"):
+    if not period or out["intent"] in ("unknown", "llm_fallback", "budget", "upcoming_recurring", "category_growth", "owed", "flat", "review_count"):
         return out
     s, e, label = period
     first = db.scalar(select(func.min(Transaction.transaction_date)).where(
@@ -250,6 +265,9 @@ def _answer(db: Session, user_id, question: str, now: datetime) -> dict:
                           f"{_inr(last[k]['net'])} in {month_bounds(shift_month(cur, -1))[0]:%B} (+{_inr(d)}).",
                 "intent": "category_growth", "data": [{"category": c, "change": round(v, 2)} for c, v in growth[:5]]}
 
+    if re.search(r"\b(flat|flatmates?|roommates?|household)\b", ql):
+        return _flat(db, user_id, *(period or (*month_bounds(now.strftime("%Y-%m")), now.strftime("%B %Y"))))
+
     if re.search(r"\b(owes?|owed|owing)\b", ql) and not _find_person(db, user_id, q):
         return _owed(db, user_id, now)
 
@@ -300,7 +318,7 @@ def _answer(db: Session, user_id, question: str, now: datetime) -> dict:
             if not row["count"] and not row["net"]:
                 return {"answer": f"I found no {name.lower()} payments {_when(label)}.", "intent": "category_spend",
                         "data": {"name": name, "count": 0, "period": label}}
-            extra = f" ({_inr(row['gross'])} before {_inr(row['reductions'])} came back)" \
+            extra = f" ({_inr(row['gross'])} before {_inr(row['reductions'])} came back or was others' share)" \
                 if row["reductions"] else ""
             return {"answer": f"You spent {_inr(row['net'])} on {name.lower()} {_when(label)}{extra} across "
                               f"{row['count']} payment{'s' if row['count'] != 1 else ''}.", "intent": "category_spend",
@@ -315,9 +333,10 @@ def _answer(db: Session, user_id, question: str, now: datetime) -> dict:
             return {"answer": f"You spent {_inr(total)} on {topic} {_when(label)} across {len(hits)} payment{'s' if len(hits) != 1 else ''}.",
                     "intent": "name_spend", "data": {"name": topic, "amount": round(total, 2), "count": len(hits)}}
         t = totals(txns)
-        back = t["refunds"] + t["reimbursements"]
+        back = t["refunds"] + t["reimbursements"] + t["flatmates_share"]
+        how = "came back or was your flatmates' share" if t["flatmates_share"] else "came back"
         return {"answer": f"{_when(label)[0].upper()}{_when(label)[1:]} you spent {_inr(t['net_expenditure'])}"
-                          + (f" ({_inr(t['gross_expenditure'])} before {_inr(back)} came back)." if back else "."),
+                          + (f" ({_inr(t['gross_expenditure'])} before {_inr(back)} {how})." if back else "."),
                 "intent": "total_spend", "data": t}
 
     if re.search(r"income|earn|salary", ql):

@@ -7,7 +7,7 @@ export type Txn = {
   id: string; date: string; amount: number; direction: "debit" | "credit"; counterparty: string;
   counterparty_type: string; category: string | null; subcategory: string | null; transaction_type: string;
   accounting_treatment: string; payment_method: string | null; classification_source: string | null;
-  confidence: number; needs_review: boolean; review_prompt: string | null; status: string; account: string | null;
+  source_type?: string; confidence: number; needs_review: boolean; review_prompt: string | null; status: string; account: string | null;
 };
 
 const COUNTED = ["expense", "expense_reduction", "income", "unclassified"];
@@ -72,13 +72,14 @@ const DEBIT_TYPES = [
   ["subscription", "Subscription"], ["transfer", "Personal transfer"], ["gift", "Gift"], ["loan", "Loan I gave"],
   ["loan_repayment", "Repaying a loan I took"], ["own_transfer", "Transfer to my own account"],
   ["investment", "Investment"], ["card_bill_payment", "Credit card bill payment"], ["cash_withdrawal", "Cash withdrawal"],
-  ["fee", "Fee / charge"],
+  ["fee", "Fee / charge"], ["flat_expense", "For the flat"], ["flat_settlement", "Settling the flat"],
 ];
 const CREDIT_TYPES = [
   ["reimbursement", "Reimbursement of a shared expense"], ["refund", "Refund"], ["cashback", "Cashback"],
   ["winnings", "Poker winnings"], ["income", "Income"],
   ["gift", "Gift received"], ["loan", "Loan I received"], ["loan_repayment", "Loan repaid to me"],
-  ["own_transfer", "From my own account"], ["investment", "Investment redemption"], ["transfer", "Personal transfer"],
+  ["own_transfer", "From my own account"], ["investment", "Investment redemption"], ["cash_deposit", "Cash I deposited"],
+  ["flat_settlement", "Settling the flat"], ["transfer", "Personal transfer"],
 ];
 
 export function TxnDrawer({ id, edit = false, onClose, onChanged }: { id: string | null; edit?: boolean; onClose: () => void; onChanged: () => void }) {
@@ -89,6 +90,15 @@ export function TxnDrawer({ id, edit = false, onClose, onChanged }: { id: string
   useEffect(() => { setEditing(edit); }, [id, edit]);
   const t = data?.id === id ? data : null;      // never show the previous payment while the next one loads
   const refresh = () => { reload(); onChanged(); };
+  const [err, setErr] = useState<string | null>(null);
+  const [sure, setSure] = useState(false);
+  useEffect(() => { setErr(null); setSure(false); }, [id]);
+  async function quick(path: string, method: string, body?: object, leave = false) {
+    setErr(null);
+    try { await api(path, { method, body: body && JSON.stringify(body) }); if (leave) { onChanged(); onClose(); } else refresh(); }
+    catch (e: any) { setErr(e.message); }
+  }
+  const byFlatmate = t?.payment_method === "flat";
   return (
     <Sheet open={!!id} onClose={onClose} label={t ? `Payment: ${t.counterparty}` : "Payment"}>
       {!t ? <div className="stack"><div className="row" style={{ justifyContent: "flex-end" }}><button className="btn small" onClick={onClose}>Close</button></div>
@@ -100,7 +110,7 @@ export function TxnDrawer({ id, edit = false, onClose, onChanged }: { id: string
               <button className="btn small" onClick={onClose}>Close</button>
             </div>
             <div className={`big-amt ${t.direction === "credit" ? "credit" : ""}`}>{t.direction === "credit" ? "+" : ""}{inr(t.amount, true)}</div>
-            <div className="sub">{[fmtDate(t.date, true), t.account, t.payment_method?.toUpperCase()].filter(Boolean).join(", ")}</div>
+            <div className="sub">{(byFlatmate ? [fmtDate(t.date, true), "from the Flat page"] : [fmtDate(t.date, true), t.account, t.payment_method?.toUpperCase()]).filter(Boolean).join(", ")}</div>
           </div>
 
           {editing ? <CorrectionForm key={t.id} t={t} categories={settings?.categories ?? {}} people={people ?? []}
@@ -110,7 +120,13 @@ export function TxnDrawer({ id, edit = false, onClose, onChanged }: { id: string
             <div className="row between">
               <div><b>{[t.category, t.subcategory].filter(Boolean).join(", ") || humanize(t.transaction_type)}</b>
                 <div className="muted">{COUNTED.includes(t.accounting_treatment) ? humanize(t.transaction_type) : `${humanize(t.transaction_type)}, not counted as spending`}</div></div>
-              <button className="btn small" onClick={() => setEditing(true)}>Change</button></div>}
+              {!byFlatmate && <button className="btn small" onClick={() => setEditing(true)}>Change</button>}</div>}
+
+          {!editing && t.flat && <div className="row between"><span>Split {t.flat.ways} ways. Your share is <b>{inr(t.flat.your_share, true)}</b>.</span>
+            <button className="btn small" onClick={() => quick(`/transactions/${t.id}`, "PATCH", { transaction_type: "purchase" })}>Not for the flat</button></div>}
+          {!editing && !t.flat && t.flat_ready && !t.needs_review && ["purchase", "bill", "transfer"].includes(t.transaction_type) &&
+            <div><button className="btn" onClick={() => quick(`/transactions/${t.id}/resolve`, "POST", { option: "flat" })}>This was for the flat</button></div>}
+          {err && <div className="error" role="alert">{err}</div>}
 
           {t.net_cost != null && t.net_cost !== t.amount && <div>Your share was <b>{inr(t.net_cost, true)}</b> after others paid you back.</div>}
 
@@ -159,6 +175,8 @@ export function TxnDrawer({ id, edit = false, onClose, onChanged }: { id: string
                 <div className="raw">{t.raw_description}</div>
               </div>
             </More>
+            {["manual", "cash"].includes(t.source_type) && <div style={{ marginTop: 16 }}>
+              <button className="btn small" onClick={() => sure ? quick(`/transactions/${t.id}`, "DELETE", undefined, true) : setSure(true)}>{sure ? "Tap again to delete it" : "Delete"}</button></div>}
           </div>
         </div>
       )}
@@ -180,8 +198,8 @@ function CorrectionForm({ t, categories, people, onDone, onCancel }:
   const [rule, setRule] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const personal = ["transfer", "gift", "loan", "loan_repayment", "reimbursement", "shared_expense"].includes(type) || t.counterparty_type === "person";
-  const needsCategory = ["purchase", "shared_expense", "bill", "subscription", "refund", "fee", "gift", "transfer"].includes(type);
+  const personal = ["transfer", "gift", "loan", "loan_repayment", "reimbursement", "shared_expense", "flat_settlement"].includes(type) || t.counterparty_type === "person";
+  const needsCategory = ["purchase", "flat_expense", "shared_expense", "bill", "subscription", "refund", "fee", "gift", "transfer"].includes(type);
   const { data: expenses } = useApi<any>(type === "reimbursement" ? "/transactions?direction=debit&treatment=expense&limit=60" : null);
   const subs = useMemo(() => categories[category] ?? [], [categories, category]);
 

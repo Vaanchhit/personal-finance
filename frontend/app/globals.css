@@ -126,6 +126,11 @@ main { padding: 36px 40px 72px; max-width: 1140px; width: 100%; }
 .hero-note { font-size: 18px; margin: 0; text-wrap: balance; }
 .hero .anna { flex: none; margin: -6px 4px 0 0; }
 .hero .chart-tip { color: var(--text); }
+.hero.slim .hero-value { font-size: clamp(48px, 7vw, 76px); }
+.hero .lines li { border-color: #2c5747; align-items: center; min-height: 48px; padding: 4px 0; }
+.on-panel { min-height: 40px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--panel-3); background: none; color: #fff; font-weight: 600; }
+.on-panel:hover { background: rgba(255,255,255,.1); }
+.hero :focus-visible { outline-color: #fff; }
 .month { display: inline-flex; align-items: center; gap: 2px; }
 .month b { min-width: 132px; text-align: center; font-weight: 600; }
 .month button { width: 40px; height: 40px; border: 0; border-radius: 50%; background: none; font-size: 20px; line-height: 1; color: var(--text-2); }
@@ -211,6 +216,13 @@ textarea.input { padding-block: 10px; }
 .chip.likely { background: var(--coin); border-color: var(--coin); color: var(--on-coin); }
 .chip.likely:hover { background: var(--coin-dark); border-color: var(--coin-dark); }
 .chip.more { border-color: transparent; color: var(--text-2); font-weight: 400; padding-inline: 10px; }
+.chip[aria-pressed="true"] { background: var(--ink-bg); border-color: var(--ink); color: var(--ink); }
+.chip:disabled { opacity: .5; cursor: default; }
+.checkup { display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px; }
+.fixes { list-style: none; margin: 0; padding: 0; }
+.fixes li { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border); }
+.fixes li:first-child { border-top: 0; padding-top: 0; }
+.fixes .chip, .fixes .row { flex: none; }
 .review-item { padding: 20px 24px; border-top: 1px solid var(--border); }
 .review-item:first-child { border-top: 0; }
 .review-head { display: flex; justify-content: space-between; gap: 16px; font-size: 18px; }
@@ -331,6 +343,7 @@ textarea.input { padding-block: 10px; }
   .hero { padding: 24px 20px 14px; border-radius: 24px; }
   .hero-top { display: block; }
   .hero-value { font-size: min(76px, calc((100vw - 72px) / (var(--n, 7) * .6))); margin-top: 40px; }     /* --n is how many characters: long amounts shrink to fit */
+  .hero.slim .hero-value { font-size: min(60px, calc((100vw - 72px) / (var(--n, 7) * .6))); }
   .hero .anna { position: absolute; top: 14px; right: 16px; width: 80px; height: 88px; margin: 0; }
   .link { min-height: 40px; display: inline-flex; align-items: center; }
   p .link { min-height: 0; display: inline; }

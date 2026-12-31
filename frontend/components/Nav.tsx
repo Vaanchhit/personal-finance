@@ -21,7 +21,7 @@ const Icon = ({ name }: { name: string }) => (
 
 const MAIN = [["/", "Home", "home"], ["/review", "Review", "review"], ["/transactions", "Transactions", "list"],
   ["/analytics", "Insights", "chart"], ["/people", "People", "people"]];
-const MORE = [["/subscriptions", "Subscriptions"], ["/purchases", "Items bought"], ["/cash", "Cash"],
+const MORE = [["/flat", "Flat"], ["/subscriptions", "Subscriptions"], ["/purchases", "Items bought"], ["/cash", "Cash"],
   ["/assistant", "Ask a question"], ["/settings", "Settings"]];
 
 const isOn = (path: string, href: string) => (href === "/" ? path === "/" : path.startsWith(href));

@@ -6,6 +6,7 @@ These are predictions for you to confirm; nothing here writes to the ledger."""
 import re
 from dataclasses import dataclass
 
+from .. import flat
 from ..models import Transaction
 from . import learn
 from .engine import _display_name
@@ -43,6 +44,10 @@ OPTIONS: dict[str, Option] = {
     "repaid": Option("I repaid a loan", "debit", "loan_repayment"),
     "gift": Option("Gift", "debit", "gift"),
     "transfer": Option("Personal transfer", "debit", "transfer", "Transfers", "People"),
+    "flat": Option("For the flat", "debit", flat.EXPENSE),
+    "flat_paid": Option("Settling the flat", "debit", flat.SETTLEMENT),
+    "cash_out": Option("Took out cash", "debit", "cash_withdrawal"),
+    "own": Option("To my own account", "debit", "own_transfer"),
     # money in
     "cashback": Option("Cashback", "credit", "cashback", "Income", "Cashback"),
     "salary": Option("Salary", "credit", "income", "Income", "Salary"),
@@ -53,6 +58,9 @@ OPTIONS: dict[str, Option] = {
     "loan_back": Option("Loan repaid to me", "credit", "loan_repayment"),
     "borrowed": Option("I borrowed", "credit", "loan"),
     "income": Option("Income", "credit", "income", "Income", "Other income"),
+    "flat_got": Option("Settling the flat", "credit", flat.SETTLEMENT),
+    "cash_in": Option("Cash I deposited", "credit", "cash_deposit"),
+    "own_in": Option("From my own account", "credit", "own_transfer"),
 }
 ACCEPT, LIKE = "accept", "like:"     # keep the app's guess / copy an earlier answer
 REMOVE = "remove"                    # a cash item from Muse that is not right
@@ -135,13 +143,31 @@ def _same_as_guess(t: Transaction, p: Transaction) -> bool:
     return (p.transaction_type, p.category, p.subcategory) == (t.transaction_type, t.category, t.subcategory)
 
 
-def suggest(t: Transaction, past: list, payees: dict[str, int] | None = None) -> dict:
-    """{question, highlight, options: [{id, label, needs, why}]}"""
+FLAT_KEYS = {"flat", "flat_paid", "flat_got"}
+
+
+def _needs(key: str, t: Transaction, owes: dict[str, float]) -> str | None:
+    if key == "split":
+        return "people"
+    return "flatmate" if key in ("flat_paid", "flat_got") and str(t.person_id) not in owes else None
+
+
+def suggest(t: Transaction, past: list, payees: dict[str, int] | None = None,
+            owes: dict[str, float] | None = None) -> dict:
+    """{question, highlight, options: [{id, label, needs, why}], more: the rest of the buttons}.
+    `owes`: flatmate id → what they owe you; empty when no flat is set up."""
+    owes = owes or {}
     if t.transaction_type == "reversal":
-        return {"question": t.review_prompt, "highlight": False, "options": []}
+        return {"question": t.review_prompt, "highlight": False, "options": [], "more": []}
     v = learn.vector(t)
     guess, question = _starting_guess(t, v, repeat=(payees or {}).get(v.payee, 1) >= 2)
     scores, why, examples = dict(guess), {}, {}
+    if str(t.person_id) in owes:        # money between flatmates: settling up is the likeliest reason
+        key, due = ("flat_paid", -owes[str(t.person_id)]) if t.direction == "debit" else ("flat_got", owes[str(t.person_id)])
+        if due > 0:
+            exact = abs(due - t.amount) < 1
+            scores[key] = scores.get(key, 0) + (2.0 if exact else 0.4)
+            why[key] = f"₹{due:,.0f} is open between you"
     best_same = (0, None)
     for e in learn.evidence(t, past).values():
         p = e["example"]
@@ -154,7 +180,10 @@ def suggest(t: Transaction, past: list, payees: dict[str, int] | None = None) ->
             why[key] = f"You chose this {e['same']}× for {_display_name(t)}"
             if e["same"] > best_same[0]:
                 best_same = (e["same"], key)
-    ranked = sorted(scores, key=lambda k: -scores[k])[:MAX_OPTIONS]
+    ranked = [k for k in sorted(scores, key=lambda k: -scores[k]) if owes or k not in FLAT_KEYS][:MAX_OPTIONS]
+    if owes and t.direction == "debit" and "flat" not in ranked and t.classification_source != "cash_log":
+        ranked = [*ranked[:MAX_OPTIONS - 1], "flat"]        # always within one tap
+        scores.setdefault("flat", 0)
     total = sum(scores.values()) or 1
     if best_same[1] and ranked[0] == best_same[1]:
         label = _label(ranked[0], t, examples.get(ranked[0]))
@@ -163,5 +192,7 @@ def suggest(t: Transaction, past: list, payees: dict[str, int] | None = None) ->
         "question": question or ("What was this for?" if t.direction == "debit" else "What is this money for?"),
         "highlight": scores[ranked[0]] / total >= HIGHLIGHT,
         "options": [{"id": k, "label": _label(k, t, examples.get(k)), "why": why.get(k),
-                     "needs": "people" if k == "split" else None} for k in ranked],
+                     "needs": _needs(k, t, owes)} for k in ranked],
+        "more": [{"id": k, "label": o.label, "why": None, "needs": _needs(k, t, owes)} for k, o in OPTIONS.items()
+                 if o.direction == t.direction and k not in ranked and (owes or k not in FLAT_KEYS)],
     }

@@ -3,6 +3,7 @@
 Stages run in priority order; the first stage that returns a result wins.
   1. user rules           (corrections the user turned into rules)
   2. system semantics     (own-account transfers, ATM, reversals, refunds, salary)
+  2b. always for the flat (a payee you marked on the Flat page)
   3. learned              (you answered the same way for this payee every time; see learn.py)
   4. merchant mapping     (merchant master patterns)
   5. receipt matching     (a ride receipt was reconciled to this debit)
@@ -29,6 +30,7 @@ from ..config import get_settings
 from ..models import (Account, ClassificationRule, Merchant, Order, Person, PersonIdentifier, Transaction,
                       TransactionMatch)
 from ..people.names import best_match
+from .. import flat
 from . import learn
 from .catalogue import ALL_KEYWORDS, FIXED_CATEGORIES, NAME_KEYWORDS, PERSONAL_VPA_HANDLES, SALARY_HINT, shop_in
 
@@ -121,6 +123,9 @@ def stage_system(db: Session, t: Transaction) -> Result | None:
     if t.payment_method == "atm" or " atm " in hay or "cash withdrawal" in hay:
         return Result("system", 0.95, ["ATM / cash withdrawal: moves money from bank to cash, not an expense"],
                       "Transfers", "Cash withdrawal", "cash_withdrawal", "asset_movement", "self")
+    if t.direction == "credit" and re.search(r"\bcash dep(?:osit(?:ed)?)?\b|\bcdm\b", hay):
+        return Result("system", 0.95, ["Cash paid into your account: your own money moving, not income"],
+                      "Transfers", "Cash deposit", "cash_deposit", "asset_movement", "self")
     if t.account and t.account.account_type == "credit_card" and t.direction == "credit" and (
             "payment received" in hay or "thank you for your payment" in hay):
         return Result("system", 0.95, ["Payment received on credit card: settles a liability"],
@@ -139,6 +144,15 @@ def stage_system(db: Session, t: Transaction) -> Result | None:
         return Result("system", 0.92, ["Small credit from NPCI, which pays BHIM app rewards"], "Income", "Cashback",
                       "cashback", "income", "merchant")
     return None
+
+
+def stage_flat(db: Session, t: Transaction) -> Result | None:
+    p = flat.always_for(db, t)
+    if not p:
+        return None
+    _, category, sub = flat.KINDS[p["kind"]]
+    return Result("rule", 0.99, [f"You said {p['name']} is always for the flat"], category, sub, flat.EXPENSE, "expense",
+                  extra={"flat": True})
 
 
 def stage_learned(db: Session, t: Transaction) -> Result | None:
@@ -365,7 +379,7 @@ def stage_model(db: Session, t: Transaction) -> Result | None:
                   "expense" if t.direction == "debit" else None)
 
 
-STAGES = [stage_rules, stage_system, stage_learned, stage_merchant, stage_receipt, stage_order, stage_trial,
+STAGES = [stage_rules, stage_system, stage_flat, stage_learned, stage_merchant, stage_receipt, stage_order, stage_trial,
           stage_known_people,
           stage_keywords, stage_maybe_person, stage_model]
 
@@ -413,4 +427,8 @@ def apply_classification(db: Session, t: Transaction, force: bool = False) -> Tr
                            f"{_display_name(t)} looks like {t.category or 'unknown'}. Is that right?")
     t.fixed_or_variable = (("fixed" if t.category in FIXED_CATEGORIES else "variable")
                            if t.accounting_treatment == "expense" else None)
+    if r.extra.get("flat"):
+        flat.split(db, t)
+    else:
+        flat.clear(db, t)
     return t

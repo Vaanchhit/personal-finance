@@ -8,6 +8,7 @@ const EXAMPLES = [
   "How much did I spend on food this month?",
   "How much money have I transferred to friends?",
   "Who owes me money?",
+  "How much did the flat cost this month?",
   "How much did I spend on Uber and Rapido?",
   "What are my upcoming recurring payments?",
   "How much can I spend this month if I want to save ₹15,000?",
